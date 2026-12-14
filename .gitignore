@@ -1,0 +1,21 @@
+# Private data: never commit
+private/
+*.mmbak
+*.sqlite
+*.sqlite3
+*.db
+*.xls
+*.xlsx
+*.csv
+*.tsv
+*.png
+*.jpg
+*.jpeg
+*.heic
+backup-*.json
+.task-notes/
+
+# Build and tools
+node_modules/
+dist/
+.DS_Store
