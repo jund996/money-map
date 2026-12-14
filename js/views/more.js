@@ -9,7 +9,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 
-export const APP_VERSION = '0.2.3';
+export const APP_VERSION = '0.2.4';
 
 export function render(ui) {
   const s = state.settings;
@@ -195,8 +195,8 @@ function backupEvery() {
   });
 }
 
-function categories() {
-  let type = 'expense';
+export function categories(startType = 'expense', onClose) {
+  let type = startType === 'income' ? 'income' : 'expense';
   sheet('분류 관리', (body) => {
     const draw = () => {
       const cats = sortedCategories(type);
@@ -231,10 +231,10 @@ function categories() {
       };
     };
     draw();
-  }, { full: true });
+  }, { full: true, onClose });
 }
 
-function assetsManage() {
+export function assetsManage(onClose) {
   sheet('자산·그룹 관리', (body) => {
     const draw = () => {
       const groups = [...state.groups].sort((a, b) => a.order - b.order);
@@ -277,7 +277,7 @@ function assetsManage() {
     };
     const off = store.onChange(() => { if (body.isConnected) draw(); else off(); });
     draw();
-  }, { full: true });
+  }, { full: true, onClose });
 }
 
 function recurring() {
@@ -402,7 +402,9 @@ function smsSetup() {
 
 const actions = {
   smsSetup,
-  startDay, backupEvery, categories, assetsManage, recurring, storage,
+  startDay, backupEvery, recurring, storage,
+  categories: () => categories(),
+  assetsManage: () => assetsManage(),
   backup: () => backupNow(),
   restore: () => restore(),
   csv: () => exportCsv(),

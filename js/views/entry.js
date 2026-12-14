@@ -1,9 +1,10 @@
 // Add / edit / delete one entry.
 import * as store from '../store.js';
-import { state, derived, sortedAssets, sortedCategories } from '../store.js';
+import { state, derived, sortedAssets, sortedCategories, catName, assetName } from '../store.js';
 import { parseAmount, todayYmd, pad2, addDays } from '../util.js';
 import { normKey } from '../calc.js';
 import { sheet, esc, toast, confirmBox } from '../ui.js';
+import { categories as manageCategories, assetsManage } from './more.js';
 
 const TYPES = [['income', '수입'], ['expense', '지출'], ['transfer', '이체']];
 const TYPE_LABEL = { income: '수입', expense: '지출', transfer: '이체', adjust: '잔액 수정' };
@@ -44,17 +45,56 @@ export function assetOptions(selected, { allowEmpty = false, emptyLabel = '선�
   return html;
 }
 
-function topCategories(type, n = 8) {
-  const since = addDays(todayYmd(), -120);
-  const c = new Map();
-  for (const e of state.tx) if (e.type === type && e.date >= since && e.categoryId) c.set(e.categoryId, (c.get(e.categoryId) || 0) + 1);
-  const { catById } = derived();
-  return [...c.entries()].filter(([id]) => catById.has(id)).sort((a, b) => b[1] - a[1]).slice(0, n).map(([id]) => catById.get(id));
-}
-
 function learnedCategory(type, content) {
   if (!content) return null;
   return derived().learned.get(type + '|' + normKey(content)) || null;
+}
+
+/** Grid of choices: title, 3 per row, a 편집 button in the header, optional + cell. */
+function gridPicker(title, { sections, selected, onPick, onEdit, onAdd, onClose }) {
+  sheet(title, (body, close) => {
+    const draw = () => {
+      body.innerHTML = sections().map((sec) => `${sec.title ? `<div class="grid-title">${esc(sec.title)}</div>` : ''}
+        <div class="pick-grid">${sec.items.map((it) => `<button class="${it.id === selected ? 'on' : ''}" data-id="${esc(it.id)}">${esc(it.name)}</button>`).join('')}
+        ${sec.add ? '<button class="add" data-add>+ 추가</button>' : ''}${'<span class="fill"></span>'.repeat((3 - ((sec.items.length + (sec.add ? 1 : 0)) % 3)) % 3)}</div>`).join('') || '<div class="empty">아직 없어요.</div>';
+      body.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => { close(); onPick(b.dataset.id); });
+      body.querySelector('[data-add]')?.addEventListener('click', async () => { if (await onAdd()) draw(); });
+    };
+    draw();
+    body._redraw = draw;
+  }, { onClose, action: { label: '편집', onClick: () => onEdit(() => document.querySelectorAll('.sheet-body').forEach((b) => b._redraw?.())) } });
+}
+
+function pickCategory(type, selected, onPick, onClose) {
+  gridPicker('분류', {
+    selected, onPick, onClose,
+    sections: () => [{ items: sortedCategories(type), add: true }],
+    onAdd: async () => {
+      const name = prompt('새 분류 이름');
+      if (!name || !name.trim()) return false;
+      const c = await store.saveItem('categories', { type, name: name.trim(), order: sortedCategories(type).length + 1 });
+      toast(`"${name.trim()}" 분류를 만들었어요`);
+      return !!c;
+    },
+    onEdit: (refresh) => manageCategories(type, refresh),
+  });
+}
+
+function pickAsset(selected, onPick, onClose) {
+  const { groupById } = derived();
+  gridPicker('자산', {
+    selected, onPick, onClose,
+    sections: () => {
+      const out = [];
+      for (const a of sortedAssets()) {
+        const g = groupById.get(a.groupId)?.name || '기타';
+        if (!out.length || out[out.length - 1].title !== g) out.push({ title: g, items: [] });
+        out[out.length - 1].items.push(a);
+      }
+      return out;
+    },
+    onEdit: (refresh) => assetsManage(refresh),
+  });
 }
 
 /** Open the entry form. draft can be a saved entry (edit) or partial fields (new). */
@@ -72,8 +112,6 @@ export function openEntry(draft = {}) {
     const draw = () => {
       const isTransfer = e.type === 'transfer';
       const isAdjust = e.type === 'adjust';
-      const cats = isTransfer || isAdjust ? [] : sortedCategories(e.type);
-      const top = isTransfer || isAdjust ? [] : topCategories(e.type);
       const head = body.closest('.sheet')?.querySelector('.sheet-head h2');
       if (head) head.textContent = TYPE_LABEL[e.type] + (isNew ? '' : ' 수정');
       body.innerHTML = `<div class="form entry-form ${e.type}">
@@ -84,12 +122,11 @@ export function openEntry(draft = {}) {
             <input type="date" value="${esc(e.date)}" data-f="date"><span class="wd" data-wd>${e.date ? `(${weekdayOf(e.date)})` : ''}</span>
             <input type="time" value="${esc(e.time || '')}" data-f="time"></div></div>
           <div class="field"><label>금액</label><div class="amount-wrap"><input class="amount num" inputmode="decimal" placeholder="0" value="${esc(e.amountText)}" data-f="amount" autocomplete="off"><span class="unit">원</span></div></div>
-          ${cats.length ? `<div class="field"><label>분류</label><select data-f="categoryId"><option value="">미분류</option>${cats.map((c) => `<option value="${esc(c.id)}" ${c.id === e.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
-          <div class="field"><label>${isTransfer ? '출금' : '자산'}</label><select data-f="assetId">${assetOptions(e.assetId)}</select></div>
-          ${isTransfer ? `<div class="field"><label>입금</label><select data-f="toAssetId">${assetOptions(e.toAssetId, { allowEmpty: true })}</select></div>` : ''}
+          ${isTransfer || isAdjust ? '' : `<div class="field"><label>분류</label><button class="pick ${e.categoryId ? '' : 'empty'}" data-pick="categoryId">${esc(e.categoryId ? catName(e.categoryId) : '분류 고르기')}</button></div>`}
+          <div class="field"><label>${isTransfer ? '출금' : '자산'}</label><button class="pick ${e.assetId ? '' : 'empty'}" data-pick="assetId">${esc(e.assetId ? assetName(e.assetId) : '자산 고르기')}</button></div>
+          ${isTransfer ? `<div class="field"><label>입금</label><button class="pick ${e.toAssetId ? '' : 'empty'}" data-pick="toAssetId">${esc(e.toAssetId ? assetName(e.toAssetId) : '자산 고르기')}</button></div>` : ''}
           <div class="field"><label>내용</label><input value="${esc(e.content || '')}" data-f="content" placeholder="${isTransfer ? '예: 카드값' : '예: 점심'}" autocomplete="off"></div>
         </div>
-        ${top.length ? `<div class="chips">${top.map((c) => `<button class="chip ${c.id === e.categoryId ? 'on' : ''}" data-cat="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
         <div class="fields"><div class="field memo"><textarea data-f="memo" rows="1" placeholder="메모">${esc(e.memo || '')}</textarea></div></div>
         <button class="btn save ${e.type}" data-save>저장</button>
         ${e.sms ? `<p class="note">받은 문자: ${esc(e.sms.replace(/\s+/g, ' ').slice(0, 140))}</p>` : ''}
@@ -121,9 +158,19 @@ export function openEntry(draft = {}) {
       amtIn.onblur = () => { const v = parseAmount(amtIn.value); if (Number.isFinite(v)) amtIn.value = fmtAmount(v); };
       const dateIn = body.querySelector('[data-f="date"]');
       dateIn.onchange = () => { body.querySelector('[data-wd]').textContent = dateIn.value ? `(${weekdayOf(dateIn.value)})` : ''; };
-      body.querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => { read(); e.categoryId = b.dataset.cat; catTouched = true; draw(); });
-      const sel = body.querySelector('[data-f="categoryId"]');
-      if (sel) sel.onchange = () => { catTouched = true; };
+      body.querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => {
+        read();
+        const field = b.dataset.pick;
+        const choose = (id) => {
+          e[field] = id;
+          if (field === 'categoryId') catTouched = true;
+          draw();
+        };
+        // Redraw on close too, so a name changed under 편집 shows on the form.
+        const refresh = () => { if (body.isConnected) draw(); };
+        if (field === 'categoryId') pickCategory(e.type, e.categoryId, choose, refresh);
+        else pickAsset(e[field], choose, refresh);
+      });
       const content = body.querySelector('[data-f="content"]');
       content.onchange = () => {
         read();
