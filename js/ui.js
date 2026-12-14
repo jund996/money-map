@@ -22,7 +22,7 @@ export function toast(msg, ms = 2200) {
  */
 export function sheet(title, render, opts = {}) {
   const bg = el(`<div class="sheet-bg"><div class="sheet ${opts.full ? 'full' : ''}" role="dialog" aria-label="${esc(title)}">
-    <div class="sheet-head"><button class="btn-text" data-close>닫기</button><h2>${esc(title)}</h2>
+    <div class="sheet-head"><button class="btn-text ${opts.back ? 'back' : ''}" data-close>${opts.back ? `${icon.left}<span>${esc(opts.back)}</span>` : '닫기'}</button><h2>${esc(title)}</h2>
     <button class="btn-text" data-action ${opts.action ? '' : 'style="visibility:hidden"'}>${esc(opts.action?.label || '저장')}</button></div>
     <div class="sheet-body"></div></div></div>`);
   const close = () => { bg.remove(); opts.onClose?.(); };

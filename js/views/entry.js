@@ -5,7 +5,13 @@ import { parseAmount, todayYmd, pad2, addDays } from '../util.js';
 import { normKey } from '../calc.js';
 import { sheet, esc, toast, confirmBox } from '../ui.js';
 
-const TYPES = [['expense', '지출'], ['income', '수입'], ['transfer', '이체']];
+const TYPES = [['income', '수입'], ['expense', '지출'], ['transfer', '이체']];
+const TYPE_LABEL = { income: '수입', expense: '지출', transfer: '이체', adjust: '잔액 수정' };
+const amountFmt = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
+/** 7400 -> "7,400" for the amount box; parseAmount reads it back. */
+const fmtAmount = (n) => amountFmt.format(Math.round(n * 100) / 100);
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+const weekdayOf = (s) => { const d = new Date(s + 'T00:00:00'); return Number.isNaN(d.getTime()) ? '' : WD[d.getDay()]; };
 
 export function nowTime() {
   const d = new Date();
@@ -59,31 +65,34 @@ export function openEntry(draft = {}) {
     ...draft,
   };
   if (!e.assetId && e.type !== 'adjust') e.assetId = defaultAssetId();
-  e.amountText = e.amount === '' || e.amount == null ? '' : String(Math.round(e.amount * 100) / 100);
+  e.amountText = e.amount === '' || e.amount == null ? '' : fmtAmount(e.amount);
   let catTouched = !!e.categoryId;
 
-  sheet(isNew ? '새 내역' : '내역 수정', (body, close) => {
+  sheet(TYPE_LABEL[e.type] + (isNew ? '' : ' 수정'), (body, close) => {
     const draw = () => {
       const isTransfer = e.type === 'transfer';
       const isAdjust = e.type === 'adjust';
       const cats = isTransfer || isAdjust ? [] : sortedCategories(e.type);
       const top = isTransfer || isAdjust ? [] : topCategories(e.type);
-      body.innerHTML = `<div class="form">
+      const head = body.closest('.sheet')?.querySelector('.sheet-head h2');
+      if (head) head.textContent = TYPE_LABEL[e.type] + (isNew ? '' : ' 수정');
+      body.innerHTML = `<div class="form entry-form ${e.type}">
         ${isAdjust ? '<p class="note">잔액 수정 내역이에요. 자산 잔액을 맞추려고 넣은 금액이라 수입·지출 합계에는 들어가지 않아요.</p>'
-          : `<div class="typeseg">${TYPES.map(([k, l]) => `<button class="${k} ${e.type === k ? 'on' : ''}" data-type="${k}">${l}</button>`).join('')}</div>`}
+          : `<div class="typeseg outline">${TYPES.map(([k, l]) => `<button class="${k} ${e.type === k ? 'on' : ''}" data-type="${k}">${l}</button>`).join('')}</div>`}
         <div class="fields">
-          <div class="field"><label>금액</label><input class="amount num" inputmode="decimal" placeholder="0" value="${esc(e.amountText)}" data-f="amount" autocomplete="off"></div>
-          <div class="field"><label>날짜</label><input type="date" value="${esc(e.date)}" data-f="date"></div>
-          <div class="field"><label>시간</label><input type="time" value="${esc(e.time || '')}" data-f="time"></div>
-          <div class="field"><label>${isTransfer ? '보내는 자산' : '자산'}</label><select data-f="assetId">${assetOptions(e.assetId)}</select></div>
-          ${isTransfer ? `<div class="field"><label>받는 자산</label><select data-f="toAssetId">${assetOptions(e.toAssetId, { allowEmpty: true })}</select></div>` : ''}
+          <div class="field"><label>날짜</label><div class="datetime">
+            <input type="date" value="${esc(e.date)}" data-f="date"><span class="wd" data-wd>${e.date ? `(${weekdayOf(e.date)})` : ''}</span>
+            <input type="time" value="${esc(e.time || '')}" data-f="time"></div></div>
+          <div class="field"><label>금액</label><div class="amount-wrap"><input class="amount num" inputmode="decimal" placeholder="0" value="${esc(e.amountText)}" data-f="amount" autocomplete="off"><span class="unit">원</span></div></div>
           ${cats.length ? `<div class="field"><label>분류</label><select data-f="categoryId"><option value="">미분류</option>${cats.map((c) => `<option value="${esc(c.id)}" ${c.id === e.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
+          <div class="field"><label>${isTransfer ? '출금' : '자산'}</label><select data-f="assetId">${assetOptions(e.assetId)}</select></div>
+          ${isTransfer ? `<div class="field"><label>입금</label><select data-f="toAssetId">${assetOptions(e.toAssetId, { allowEmpty: true })}</select></div>` : ''}
           <div class="field"><label>내용</label><input value="${esc(e.content || '')}" data-f="content" placeholder="${isTransfer ? '예: 카드값' : '예: 점심'}" autocomplete="off"></div>
-          <div class="field"><label>메모</label><textarea data-f="memo" rows="1">${esc(e.memo || '')}</textarea></div>
         </div>
         ${top.length ? `<div class="chips">${top.map((c) => `<button class="chip ${c.id === e.categoryId ? 'on' : ''}" data-cat="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
+        <div class="fields"><div class="field memo"><textarea data-f="memo" rows="1" placeholder="메모">${esc(e.memo || '')}</textarea></div></div>
+        <button class="btn save ${e.type}" data-save>저장</button>
         ${e.sms ? `<p class="note">받은 문자: ${esc(e.sms.replace(/\s+/g, ' ').slice(0, 140))}</p>` : ''}
-        <button class="btn" data-save>저장</button>
         ${isNew ? '' : '<button class="btn ghost" data-copy>복사해서 새로 쓰기</button>'}
         ${isTransfer || isAdjust ? '' : '<button class="btn ghost" data-fav>즐겨찾기에 추가</button>'}
         ${isNew ? '' : '<button class="btn danger" data-del>삭제</button>'}
@@ -108,6 +117,10 @@ export function openEntry(draft = {}) {
         }
         draw();
       });
+      const amtIn = body.querySelector('[data-f="amount"]');
+      amtIn.onblur = () => { const v = parseAmount(amtIn.value); if (Number.isFinite(v)) amtIn.value = fmtAmount(v); };
+      const dateIn = body.querySelector('[data-f="date"]');
+      dateIn.onchange = () => { body.querySelector('[data-wd]').textContent = dateIn.value ? `(${weekdayOf(dateIn.value)})` : ''; };
       body.querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => { read(); e.categoryId = b.dataset.cat; catTouched = true; draw(); });
       const sel = body.querySelector('[data-f="categoryId"]');
       if (sel) sel.onchange = () => { catTouched = true; };
@@ -160,5 +173,5 @@ export function openEntry(draft = {}) {
     }
 
     draw();
-  }, {});
+  }, { full: true, back: '가계부' });
 }

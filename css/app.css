@@ -165,3 +165,22 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .menu-item { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; font-size: 16px; text-align: left; border-bottom: 1px solid var(--line); }
 .menu-item.on { color: var(--accent); font-weight: 600; }
 .menu-item .check { color: var(--accent); }
+
+/* Entry screen: full page, label-left rows, outlined type buttons */
+.sheet-head .btn-text.back { display: inline-flex; align-items: center; gap: 2px; color: var(--text); font-weight: 500; }
+.sheet-head .btn-text.back svg { width: 22px; height: 22px; }
+.typeseg.outline button { background: var(--card); color: var(--sub); font-weight: 500; }
+.typeseg.outline button.on.income { background: var(--card); color: var(--income); border-color: var(--income); }
+.typeseg.outline button.on.expense { background: var(--card); color: var(--expense); border-color: var(--expense); }
+.typeseg.outline button.on.transfer { background: var(--card); color: var(--accent); border-color: var(--accent); }
+.entry-form .field { grid-template-columns: 56px 1fr; }
+.entry-form .datetime { display: flex; align-items: center; gap: 6px; }
+.entry-form .datetime input[type=date] { width: auto; flex: none; }
+.entry-form .datetime input[type=time] { width: auto; flex: none; margin-left: auto; color: var(--sub); }
+.entry-form .datetime .wd { color: var(--text); font-size: 16px; }
+.entry-form .amount-wrap { display: flex; align-items: center; gap: 4px; }
+.entry-form .amount-wrap .unit { font-size: 16px; color: var(--text); }
+.entry-form .field.memo { grid-template-columns: 1fr; }
+.btn.save.expense { background: var(--expense); }
+.btn.save.income { background: var(--income); }
+.btn.save.transfer { background: var(--accent); }
