@@ -1,0 +1,222 @@
+// In-memory state backed by IndexedDB. Views read `state` and call the save functions.
+import * as db from './db.js';
+import { uid, todayYmd, daysInMonth, pad2 } from './util.js';
+import { balances, learnCategories } from './calc.js';
+
+export const DEFAULT_SETTINGS = {
+  monthStartDay: 1,
+  backupEveryDays: 7,
+  lastBackupAt: null,
+  lastAssetId: null,
+  carryOver: false,
+};
+
+export const state = {
+  tx: [], assets: [], groups: [], categories: [], tags: [], recurring: [], budgets: [],
+  settings: { ...DEFAULT_SETTINGS },
+  loaded: false,
+};
+
+let cache = null;
+const listeners = new Set();
+export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+function changed() { cache = null; for (const fn of listeners) fn(); }
+/** Tell views that data changed outside the save functions. */
+export function touch() { changed(); }
+
+/** Derived data, rebuilt lazily after any change. */
+export function derived() {
+  if (cache) return cache;
+  const assetById = new Map(state.assets.map((a) => [a.id, a]));
+  const catById = new Map(state.categories.map((c) => [c.id, c]));
+  const groupById = new Map(state.groups.map((g) => [g.id, g]));
+  cache = {
+    assetById, catById, groupById,
+    balances: balances(state.tx),
+    learned: learnCategories(state.tx),
+  };
+  return cache;
+}
+
+export const assetName = (id) => derived().assetById.get(id)?.name ?? (id ? '알 수 없는 자산' : '');
+export const catName = (id) => derived().catById.get(id)?.name ?? '미분류';
+
+export function sortedAssets({ includeArchived = false } = {}) {
+  const { groupById } = derived();
+  return state.assets
+    .filter((a) => includeArchived || a.status !== 'archived')
+    .sort((a, b) => (groupById.get(a.groupId)?.order ?? 0) - (groupById.get(b.groupId)?.order ?? 0) || a.order - b.order);
+}
+
+export function sortedCategories(type) {
+  return state.categories.filter((c) => c.type === type).sort((a, b) => a.order - b.order);
+}
+
+function seed() {
+  const g = [
+    { id: uid(), name: '현금', order: 1 },
+    { id: uid(), name: '은행', order: 2 },
+    { id: uid(), name: '카드', order: 3 },
+  ];
+  const cash = { id: uid(), name: '현금', groupId: g[0].id, order: 1, status: 'active' };
+  const ex = ['식비', '외식', '생활품', '교통비', '통신비', '의료비', '육아', '문화생활', '경조사', '기타'];
+  const inc = ['급여', '상여', '용돈', '이자', '기타수입'];
+  const cats = [
+    ...ex.map((name, i) => ({ id: uid(), type: 'expense', name, order: i + 1 })),
+    ...inc.map((name, i) => ({ id: uid(), type: 'income', name, order: i + 1 })),
+  ];
+  return { groups: g, assets: [cash], categories: cats };
+}
+
+export async function load() {
+  const [tx, assets, groups, categories, tags, recurring, budgets, meta] = await Promise.all(
+    ['tx', 'assets', 'groups', 'categories', 'tags', 'recurring', 'budgets', 'meta'].map((s) => db.getAll(s)),
+  );
+  Object.assign(state, { tx, assets, groups, categories, tags, recurring, budgets });
+  const s = meta.find((m) => m.key === 'settings');
+  state.settings = { ...DEFAULT_SETTINGS, ...(s?.value || {}) };
+  if (!assets.length && !tx.length) {
+    const sd = seed();
+    Object.assign(state, sd);
+    await Promise.all([db.putMany('groups', sd.groups), db.putMany('assets', sd.assets), db.putMany('categories', sd.categories)]);
+  }
+  state.loaded = true;
+  await runRecurring();
+  changed();
+}
+
+export async function saveSettings(patch) {
+  state.settings = { ...state.settings, ...patch };
+  await db.put('meta', { key: 'settings', value: state.settings });
+  changed();
+}
+
+function upsert(list, item) {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i >= 0) list[i] = item; else list.push(item);
+}
+
+export async function saveTx(e) {
+  const now = Date.now();
+  const item = { ...e, id: e.id || uid(), updatedAt: now, createdAt: e.createdAt || now };
+  if (!item.ts) item.ts = new Date(`${item.date}T${item.time || '12:00'}:00+09:00`).getTime();
+  await db.put('tx', item);
+  upsert(state.tx, item);
+  if (item.assetId && item.type !== 'adjust') await saveSettings({ lastAssetId: item.assetId });
+  else changed();
+  return item;
+}
+
+export async function deleteTx(id) {
+  await db.del('tx', id);
+  state.tx = state.tx.filter((e) => e.id !== id);
+  changed();
+}
+
+export async function saveItem(store, item) {
+  const it = { ...item, id: item.id || uid() };
+  await db.put(store, it);
+  upsert(state[store], it);
+  changed();
+  return it;
+}
+
+export async function deleteItem(store, id) {
+  await db.del(store, id);
+  state[store] = state[store].filter((x) => x.id !== id);
+  changed();
+}
+
+export async function saveOrder(store, ids) {
+  const items = ids.map((id, i) => ({ ...state[store].find((x) => x.id === id), order: i + 1 }));
+  await db.putMany(store, items);
+  for (const it of items) upsert(state[store], it);
+  changed();
+}
+
+/** Delete a category; its entries move to 미분류 of the same type. */
+export async function deleteCategory(id) {
+  const c = derived().catById.get(id);
+  if (!c) return;
+  let target = state.categories.find((x) => x.type === c.type && x.name === '미분류' && x.id !== id);
+  if (!target) target = await saveItem('categories', { type: c.type, name: '미분류', order: 9999 });
+  const moved = state.tx.filter((e) => e.categoryId === id).map((e) => ({ ...e, categoryId: target.id }));
+  await db.putMany('tx', moved);
+  for (const m of moved) upsert(state.tx, m);
+  await deleteItem('categories', id);
+}
+
+/** Set an asset's balance by adding a 잔액 수정 entry for the difference. */
+export async function setBalance(assetId, target) {
+  const cur = derived().balances.get(assetId) || 0;
+  const diff = target - cur;
+  if (Math.abs(diff) < 0.5) return null;
+  const d = new Date();
+  return saveTx({ type: 'adjust', amount: diff, assetId, date: todayYmd(), time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`, content: '잔액 수정' });
+}
+
+export async function replaceAll(data) {
+  await db.replaceAll({ ...data, meta: [{ key: 'settings', value: { ...DEFAULT_SETTINGS, ...(data.settings || {}) } }] });
+  await load();
+}
+
+/**
+ * Bring in data converted from the old app.
+ * mode 'replace': everything here is replaced.
+ * mode 'merge': keep what is here; add only entries (and assets/categories) that are new.
+ */
+export async function importLegacy(data, mode) {
+  if (mode === 'replace') {
+    await replaceAll({ ...data, recurring: state.recurring, budgets: state.budgets, settings: state.settings });
+    return { added: data.tx.length };
+  }
+  const have = new Set(state.tx.map((e) => e.legacyUid || e.id));
+  const newTx = data.tx.filter((e) => !have.has(e.legacyUid));
+  const ids = (list) => new Set(list.map((x) => x.id));
+  const ga = ids(state.groups), aa = ids(state.assets), ca = ids(state.categories);
+  const newGroups = data.groups.filter((x) => !ga.has(x.id));
+  const newAssets = data.assets.filter((x) => !aa.has(x.id));
+  const newCats = data.categories.filter((x) => !ca.has(x.id));
+  await db.putMany('groups', newGroups);
+  await db.putMany('assets', newAssets);
+  await db.putMany('categories', newCats);
+  await db.putMany('tx', newTx);
+  state.groups.push(...newGroups);
+  state.assets.push(...newAssets);
+  state.categories.push(...newCats);
+  state.tx.push(...newTx);
+  changed();
+  return { added: newTx.length, assets: newAssets.length, categories: newCats.length };
+}
+
+/** Create entries for repeat items that came due since they last ran. */
+export async function runRecurring(today = todayYmd()) {
+  const created = [];
+  const done = new Set(state.tx.filter((e) => e.recurringId).map((e) => e.recurringId + '|' + e.date));
+  for (const r of state.recurring) {
+    if (r.paused) continue;
+    let [y, m] = (r.lastRun || r.startDate).split('-').map(Number);
+    const from = r.lastRun ? r.lastRun : null;
+    let guard = 0;
+    while (guard++ < 240) {
+      const d = `${y}-${pad2(m)}-${pad2(Math.min(r.day, daysInMonth(y, m)))}`;
+      if (d > today || (r.endDate && d > r.endDate)) break;
+      if (d >= r.startDate && (!from || d > from) && !done.has(r.id + '|' + d)) {
+        created.push({
+          id: uid(), type: r.type, amount: r.amount, assetId: r.assetId, toAssetId: r.toAssetId || undefined,
+          categoryId: r.categoryId || undefined, content: r.content || '', memo: '', date: d, time: '09:00',
+          ts: new Date(`${d}T09:00:00+09:00`).getTime(), recurringId: r.id, createdAt: Date.now(),
+        });
+      }
+      m += 1; if (m === 13) { m = 1; y += 1; }
+    }
+    if (r.lastRun !== today) { r.lastRun = today; await db.put('recurring', r); }
+  }
+  if (created.length) { await db.putMany('tx', created); state.tx.push(...created); }
+  return created.length;
+}
+
+export function snapshot() {
+  const { tx, assets, groups, categories, tags, recurring, budgets, settings } = state;
+  return { tx, assets, groups, categories, tags, recurring, budgets, settings };
+}

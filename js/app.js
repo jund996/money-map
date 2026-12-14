@@ -1,0 +1,122 @@
+// App shell: tabs, shared view state, rendering and actions.
+import * as store from './store.js';
+import { state } from './store.js';
+import { requestPersist } from './db.js';
+import { icon, sheet, el } from './ui.js';
+import { periodOf, todayYmd, shiftMonth } from './util.js';
+import { openEntry } from './views/entry.js';
+import { pickMonthHtml } from './views/common.js';
+import * as ledger from './views/ledger.js';
+import * as stats from './views/stats.js';
+import * as assets from './views/assets.js';
+import * as more from './views/more.js';
+
+const TABS = [
+  ['ledger', '가계부', icon.book, ledger],
+  ['stats', '통계', icon.chart, stats],
+  ['assets', '자산', icon.wallet, assets],
+  ['more', '더보기', icon.more, more],
+];
+
+const ui = {
+  tab: 'ledger', ledgerView: 'daily', statsView: 'stats', statsType: 'expense',
+  year: 0, month: 0, search: null, showArchived: false, calSel: null,
+  rerender: (keepFocus) => render(keepFocus),
+  backup: () => more.backupNow(),
+};
+
+const common = {
+  prevMonth: () => { Object.assign(ui, shiftMonth(ui.year, ui.month, -1)); render(); },
+  nextMonth: () => { Object.assign(ui, shiftMonth(ui.year, ui.month, 1)); render(); },
+  pickMonth: () => {
+    sheet('달 고르기', (body, close) => {
+      let y = ui.year;
+      const draw = () => {
+        body.innerHTML = pickMonthHtml({ year: y, month: y === ui.year ? ui.month : 0 });
+        body.querySelectorAll('[data-y]').forEach((b) => b.onclick = () => { y = Number(b.dataset.y); draw(); });
+        body.querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { ui.year = y; ui.month = Number(b.dataset.m); close(); render(); });
+        body.querySelector('[data-today]').onclick = () => { setToday(); close(); render(); };
+      };
+      draw();
+    });
+  },
+  edit: (t) => { const e = state.tx.find((x) => x.id === t.dataset.id); if (e) openEntry(e); },
+};
+
+function setToday() { Object.assign(ui, periodOf(todayYmd(), state.settings.monthStartDay)); }
+
+let root, view, tabbar;
+
+function render(keepFocus = false) {
+  if (!state.loaded) return;
+  const mod = TABS.find((t) => t[0] === ui.tab)[3];
+  const active = document.activeElement;
+  const focusName = keepFocus && active && view.contains(active) ? active.name : null;
+  const caret = focusName ? active.selectionStart : null;
+  const out = mod.render(ui);
+  view.innerHTML = out.html;
+  view.onclick = (ev) => {
+    const t = ev.target.closest('[data-act]');
+    if (!t || !view.contains(t)) return;
+    const fn = out.actions?.[t.dataset.act] || common[t.dataset.act];
+    if (fn) { ev.preventDefault(); fn(t, ui); }
+  };
+  out.after?.(view);
+  if (focusName) {
+    const i = view.querySelector(`[name="${focusName}"]`);
+    if (i) { i.focus(); try { i.setSelectionRange(caret, caret); } catch {} }
+  }
+  tabbar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === ui.tab));
+}
+
+/** A link like …/#sms=<message> (from a shortcut or a bookmark) opens the text-message entry with that text. */
+function openFromLink() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const q = new URLSearchParams(location.search);
+  const text = h.get('sms') || q.get('sms');
+  if (!text) return;
+  history.replaceState(null, '', location.pathname);
+  ui.tab = 'ledger'; render();
+  ledger.openSms(ui, text);
+}
+
+async function start() {
+  root = document.getElementById('app');
+  root.innerHTML = '';
+  view = el('<main id="view"></main>');
+  tabbar = el(`<nav class="tabbar">${TABS.map(([k, l, ic]) => `<button data-tab="${k}">${ic}<span>${l}</span></button>`).join('')}</nav>`);
+  root.append(view, tabbar);
+  tabbar.onclick = (ev) => {
+    const b = ev.target.closest('[data-tab]');
+    if (!b) return;
+    if (ui.tab === b.dataset.tab) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    ui.tab = b.dataset.tab; ui.search = null;
+    render(); window.scrollTo(0, 0);
+  };
+  store.onChange(() => render());
+  try {
+    await store.load();
+  } catch (e) {
+    view.innerHTML = `<div class="empty">저장 공간을 열지 못했어요.<br>${String(e.message || e)}<br><br>사생활 보호 모드라면 일반 모드에서 열어 주세요.</div>`;
+    return;
+  }
+  setToday();
+  ui.smsPrompt = !!state.settings.smsShortcut;
+  render();
+  openFromLink();
+  window.addEventListener('hashchange', openFromLink);
+  requestPersist().catch(() => {});
+  // When the app comes back after midnight or after days away, catch up repeat items and today's month.
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible') return;
+    if (state.settings.smsShortcut && !ui.smsPrompt) { ui.smsPrompt = true; if (ui.tab === 'ledger') render(); }
+    const n = await store.runRecurring();
+    if (n) store.touch();
+  });
+}
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+start();

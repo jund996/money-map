@@ -1,0 +1,106 @@
+// Pure calculations over the data model. No DOM, no storage.
+
+/** Effect of one entry on asset balances: [[assetId, delta], ...] */
+export function effects(e) {
+  const a = Number(e.amount) || 0;
+  switch (e.type) {
+    case 'income': return [[e.assetId, a]];
+    case 'expense': return [[e.assetId, -a]];
+    case 'adjust': return [[e.assetId, a]];
+    case 'transfer': return [[e.assetId, -a], [e.toAssetId, a]].filter(([id]) => id);
+    default: return [];
+  }
+}
+
+export function balances(tx) {
+  const m = new Map();
+  for (const e of tx) for (const [id, d] of effects(e)) m.set(id, (m.get(id) || 0) + d);
+  return m;
+}
+
+/** Assets counted in totals: shown and hidden ones, not archived (deleted) ones. */
+export function countsInTotal(asset) {
+  return asset.status !== 'archived' && asset.includeInTotal !== false;
+}
+
+export function assetTotals(assets, bal) {
+  let plus = 0, minus = 0;
+  for (const a of assets) {
+    if (!countsInTotal(a)) continue;
+    const v = bal.get(a.id) || 0;
+    if (v >= 0) plus += v; else minus += v;
+  }
+  return { assets: plus, liabilities: minus, net: plus + minus };
+}
+
+export function inRange(tx, start, end) {
+  return tx.filter((e) => e.date >= start && e.date <= end);
+}
+
+export function totals(list) {
+  let income = 0, expense = 0;
+  for (const e of list) {
+    if (e.type === 'income') income += e.amount;
+    else if (e.type === 'expense') expense += e.amount;
+  }
+  return { income, expense, net: income - expense };
+}
+
+export function categoryBreakdown(list, type) {
+  const m = new Map();
+  let total = 0;
+  for (const e of list) {
+    if (e.type !== type) continue;
+    const k = e.categoryId || 'none';
+    const cur = m.get(k) || { categoryId: k, amount: 0, count: 0 };
+    cur.amount += e.amount; cur.count += 1;
+    m.set(k, cur);
+    total += e.amount;
+  }
+  const out = [...m.values()].sort((a, b) => b.amount - a.amount);
+  for (const r of out) r.pct = total ? (r.amount / total) * 100 : 0;
+  return { total, rows: out };
+}
+
+/** Group entries by date, newest date first, entries newest first inside a day. */
+export function byDay(list) {
+  const m = new Map();
+  for (const e of list) {
+    if (!m.has(e.date)) m.set(e.date, []);
+    m.get(e.date).push(e);
+  }
+  return [...m.entries()]
+    .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .map(([date, items]) => ({ date, items: items.sort((a, b) => (b.time || '').localeCompare(a.time || '') || (b.ts || 0) - (a.ts || 0)), ...totals(items) }));
+}
+
+/** Most used category for each content text, learned from history. */
+export function learnCategories(tx) {
+  const counts = new Map();
+  for (const e of tx) {
+    if (!e.content || !e.categoryId || (e.type !== 'expense' && e.type !== 'income')) continue;
+    const k = e.type + '|' + normKey(e.content);
+    if (!counts.has(k)) counts.set(k, new Map());
+    const c = counts.get(k);
+    c.set(e.categoryId, (c.get(e.categoryId) || 0) + 1);
+  }
+  const best = new Map();
+  for (const [k, c] of counts) best.set(k, [...c.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+  return best;
+}
+
+export function normKey(s) {
+  return String(s).toLowerCase().replace(/\s+/g, '').replace(/[()（）\[\]㈜]/g, '').replace(/^주식회사/, '');
+}
+
+export function searchTx(tx, q, { type, from, to } = {}, names = {}) {
+  const k = normKey(q || '');
+  return tx.filter((e) => {
+    if (type && e.type !== type) return false;
+    if (from && e.date < from) return false;
+    if (to && e.date > to) return false;
+    if (!k) return true;
+    const hay = normKey([e.content, e.memo, names.cat?.(e.categoryId), names.asset?.(e.assetId), names.asset?.(e.toAssetId), String(Math.round(e.amount))].join(' '));
+    return hay.includes(k);
+  });
+}

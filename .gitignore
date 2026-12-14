@@ -19,3 +19,10 @@ backup-*.json
 node_modules/
 dist/
 .DS_Store
+
+# Backups made by the app
+*backup*.json
+
+# App icons are ours and are committed (the *.png rule above is for screenshots)
+!icons/
+!icons/*.png

@@ -1,0 +1,311 @@
+// 가계부 tab: daily list, calendar, months of the year, summary. Plus quick entry and text-message paste.
+import * as store from '../store.js';
+import { state, derived, assetName, catName } from '../store.js';
+import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
+import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
+import { parseQuick, parseSms, splitMessages, learnSms, learnMerchants } from '../parse.js';
+import { esc, icon, sheet, toast } from '../ui.js';
+import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml } from './common.js';
+import { openEntry, defaultAssetId, assetOptions } from './entry.js';
+
+const VIEWS = [['daily', '일일'], ['calendar', '달력'], ['monthly', '월별'], ['summary', '요약']];
+
+export function render(ui) {
+  if (ui.search) return renderSearch(ui);
+  const sd = state.settings.monthStartDay;
+  const range = periodRange(ui.year, ui.month, sd);
+  const list = inRange(state.tx, range.start, range.end);
+  const t = totals(list);
+  let body = '';
+  if (ui.ledgerView === 'daily') body = daily(list);
+  else if (ui.ledgerView === 'calendar') body = calendar(ui, list, range);
+  else if (ui.ledgerView === 'monthly') body = monthly(ui);
+  else body = summary(ui, list, t, range);
+
+  const html = `<header class="topbar">
+      <div class="topbar-row">
+        <button class="icon-btn" data-act="openSearch" aria-label="검색">${icon.search}</button>
+        ${monthNav(ui)}
+        <button class="icon-btn" data-act="favorites" aria-label="즐겨찾기">${icon.star}</button>
+      </div>
+      ${periodNote(range)}
+      <div class="seg">${VIEWS.map(([k, l]) => `<button class="${ui.ledgerView === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}</button>`).join('')}</div>
+    </header>
+    ${ui.smsPrompt ? '<div class="banner"><span>카드 문자를 복사해 두셨나요?</span><button data-act="smsClip">붙여넣기</button></div>' : ''}
+    ${backupBanner()}
+    ${ui.ledgerView === 'monthly' ? '' : sumStrip(t)}
+    ${body}
+    <form class="quick" data-quick>
+      <button type="button" class="qbtn" data-act="sms" aria-label="문자 붙여넣기">${icon.msg}</button>
+      <input name="q" placeholder="예: 점심 9000" autocomplete="off" enterkeyhint="done">
+      <button type="button" class="fab" data-act="add" aria-label="새 내역">+</button>
+    </form>`;
+  return { html, actions, after: (root) => bindQuick(root, ui) };
+}
+
+function backupBanner() {
+  const s = state.settings;
+  if (!state.tx.length) return '';
+  const days = s.lastBackupAt ? (Date.now() - s.lastBackupAt) / 86400000 : Infinity;
+  if (days < (s.backupEveryDays || 7)) return '';
+  const msg = s.lastBackupAt ? `마지막 백업 후 ${Math.floor(days)}일이 지났어요.` : '아직 백업 파일을 만든 적이 없어요.';
+  return `<div class="banner"><span>${msg}</span><button data-act="backupNow">지금 백업</button></div>`;
+}
+
+function daily(list) {
+  if (!list.length) return '<div class="empty">이 달에는 내역이 없어요.<br>아래 칸에 "점심 9000"처럼 적어 보세요.</div>';
+  return byDay(list).map(dayGroupHtml).join('');
+}
+
+function calendar(ui, list, range) {
+  const days = new Map(byDay(list).map((g) => [g.date, g]));
+  let start = range.start;
+  while (parseYmd(start).getDay() !== 0) start = addDays(start, -1);
+  let end = range.end;
+  while (parseYmd(end).getDay() !== 6) end = addDays(end, 1);
+  const today = todayYmd();
+  if (!ui.calSel || ui.calSel < range.start || ui.calSel > range.end) ui.calSel = today >= range.start && today <= range.end ? today : range.start;
+  let cells = '';
+  for (let d = start; d <= end; d = addDays(d, 1)) {
+    const g = days.get(d);
+    const other = d < range.start || d > range.end;
+    cells += `<div class="cal-cell ${other ? 'other' : ''} ${d === today ? 'today' : ''} ${d === ui.calSel ? 'sel' : ''}" data-act="calDay" data-d="${d}">
+      <div class="dn">${Number(d.slice(8))}</div>
+      ${g?.income ? `<div class="inc num">${won(g.income)}</div>` : ''}${g?.expense ? `<div class="exp num">${won(g.expense)}</div>` : ''}</div>`;
+  }
+  const sel = days.get(ui.calSel);
+  return `<div class="cal"><div class="cal-grid">${['일', '월', '화', '수', '목', '금', '토'].map((w) => `<div class="h">${w}</div>`).join('')}${cells}</div></div>
+    ${sel ? dayGroupHtml(sel) : `<div class="empty" style="padding:24px">${Number(ui.calSel.slice(5, 7))}월 ${Number(ui.calSel.slice(8))}일에는 내역이 없어요.</div>`}`;
+}
+
+function monthly(ui) {
+  const sd = state.settings.monthStartDay;
+  let rows = '', ti = 0, te = 0;
+  for (let m = 12; m >= 1; m--) {
+    const r = periodRange(ui.year, m, sd);
+    const t = totals(inRange(state.tx, r.start, r.end));
+    ti += t.income; te += t.expense;
+    if (!t.income && !t.expense) continue;
+    rows += `<div class="li" data-act="goMonth" data-m="${m}"><div class="l"><b>${m}월</b></div>
+      <div class="r num"><div><span class="inc">${won(t.income)}</span> · <span class="exp">${won(t.expense)}</span></div>
+      <div class="sub" style="font-size:13px">${won(t.income - t.expense)}</div></div></div>`;
+  }
+  return `${sumStrip({ income: ti, expense: te })}<div class="card"><h3>${ui.year}년</h3>${rows || '<div class="empty">이 해에는 내역이 없어요.</div>'}</div>`;
+}
+
+function summary(ui, list, t, range) {
+  const prev = shiftMonth(ui.year, ui.month, -1);
+  const pr = periodRange(prev.year, prev.month, state.settings.monthStartDay);
+  const pt = totals(inRange(state.tx, pr.start, pr.end));
+  const today = todayYmd();
+  const lastDay = today >= range.start && today <= range.end ? today : range.end;
+  const dayCount = Math.max(1, Math.round((parseYmd(lastDay) - parseYmd(range.start)) / 86400000) + 1);
+  const diff = t.expense - pt.expense;
+
+  const byAsset = new Map();
+  for (const e of list) if (e.type === 'expense') byAsset.set(e.assetId, (byAsset.get(e.assetId) || 0) + e.amount);
+  const assetRows = [...byAsset.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
+    .map(([id, v]) => `<div class="li"><div class="l">${esc(assetName(id))}</div><div class="r num exp">${won(v)}</div></div>`).join('');
+  const cb = categoryBreakdown(list, 'expense');
+  const catRows = cb.rows.slice(0, 5).map((r) => `<div class="li"><div class="l">${esc(catName(r.categoryId))}<div class="s">${r.count}건</div></div><div class="r num">${won(r.amount)}<div class="sub" style="font-size:12px">${r.pct.toFixed(1)}%</div></div></div>`).join('');
+
+  return `<div class="card"><div class="stat-grid num">
+      <div><div class="k">하루 평균 지출</div><div class="v">${won(t.expense / dayCount)}</div></div>
+      <div><div class="k">지난달 지출</div><div class="v">${won(pt.expense)}</div></div>
+      <div><div class="k">지난달보다</div><div class="v ${diff > 0 ? 'exp' : 'inc'}">${diff > 0 ? '+' : ''}${won(diff)}</div></div>
+      <div><div class="k">내역 수</div><div class="v">${list.length}건</div></div>
+    </div></div>
+    <div class="card"><h3>자산별 지출</h3>${assetRows || '<div class="li mut">지출이 없어요</div>'}</div>
+    <div class="card"><h3>많이 쓴 분류</h3>${catRows || '<div class="li mut">지출이 없어요</div>'}</div>`;
+}
+
+function renderSearch(ui) {
+  const s = ui.search;
+  const { assetById } = derived();
+  const all = searchTx(state.tx, s.q, { type: s.type || undefined }, { cat: catName, asset: (id) => assetById.get(id)?.name || '' });
+  const t = totals(all);
+  const shown = all.slice().sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || ''))).slice(0, 300);
+  const types = [['', '전체'], ['expense', '지출'], ['income', '수입'], ['transfer', '이체']];
+  const html = `<header class="topbar"><div class="topbar-row"><h1>검색</h1><button class="btn-text" style="color:var(--accent);font-weight:600" data-act="closeSearch">닫기</button></div></header>
+    <form class="searchbox" data-searchform><input name="q" value="${esc(s.q)}" placeholder="내용, 메모, 분류, 자산, 금액" autocomplete="off" enterkeyhint="search"></form>
+    <div class="chips" style="padding:0 16px">${types.map(([k, l]) => `<button class="chip ${(s.type || '') === k ? 'on' : ''}" data-act="searchType" data-t="${k}">${l}</button>`).join('')}</div>
+    ${s.q || s.type ? `${sumStrip(t)}<div class="sub" style="padding:0 20px;font-size:13px">${all.length}건${all.length > 300 ? ' 중 최근 300건' : ''}</div>${byDay(shown).map(dayGroupHtml).join('')}` : '<div class="empty">찾을 말을 적어 주세요.</div>'}`;
+  return {
+    html, actions,
+    after: (root) => {
+      const f = root.querySelector('[data-searchform]');
+      const inp = f.querySelector('input');
+      let tm;
+      inp.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { s.q = inp.value; ui.rerender(true); }, 250); };
+      f.onsubmit = (ev) => { ev.preventDefault(); inp.blur(); s.q = inp.value; ui.rerender(); };
+      if (ui.focusSearch) { ui.focusSearch = false; inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    },
+  };
+}
+
+function bindQuick(root, ui) {
+  const f = root.querySelector('[data-quick]');
+  if (!f) return;
+  f.onsubmit = (ev) => {
+    ev.preventDefault();
+    const text = f.querySelector('input').value.trim();
+    if (!text) return openEntry(newDraft(ui));
+    const p = parseQuick(text);
+    const draft = newDraft(ui);
+    if (p) {
+      draft.type = p.type; draft.amount = p.amount; draft.content = p.content;
+      draft.categoryId = derived().learned.get(p.type + '|' + normKeyLocal(p.content)) || undefined;
+    } else draft.content = text;
+    f.querySelector('input').value = '';
+    f.querySelector('input').blur();
+    openEntry(draft);
+  };
+}
+
+
+function newDraft(ui) {
+  const today = todayYmd();
+  const p = periodOf(today, state.settings.monthStartDay);
+  let date = today;
+  if (ui.ledgerView === 'calendar' && ui.calSel) date = ui.calSel;
+  else if (p.year !== ui.year || p.month !== ui.month) date = periodRange(ui.year, ui.month, state.settings.monthStartDay).start;
+  return { date };
+}
+
+const actions = {
+  view: (t, ui) => { ui.ledgerView = t.dataset.v; ui.rerender(); },
+  calDay: (t, ui) => { ui.calSel = t.dataset.d; ui.rerender(); },
+  goMonth: (t, ui) => { ui.month = Number(t.dataset.m); ui.ledgerView = 'daily'; ui.rerender(); },
+  add: (t, ui) => {
+    const f = document.querySelector('[data-quick]');
+    if (f && f.querySelector('input').value.trim()) return f.requestSubmit();
+    openEntry(newDraft(ui));
+  },
+  openSearch: (t, ui) => { ui.search = { q: '', type: '' }; ui.focusSearch = true; ui.rerender(); },
+  closeSearch: (t, ui) => { ui.search = null; ui.rerender(); },
+  searchType: (t, ui) => { ui.search.type = t.dataset.t; ui.rerender(); },
+  favorites: (t, ui) => openFavorites(ui),
+  sms: (t, ui) => openSms(ui),
+  smsClip: (t, ui) => { ui.smsPrompt = false; ui.rerender(); openSms(ui, 'clipboard'); },
+  backupNow: (t, ui) => ui.backup(),
+};
+
+function openFavorites(ui) {
+  sheet('즐겨찾기', (body, close) => {
+    const draw = () => {
+      const favs = state.settings.favorites || [];
+      body.innerHTML = `<div class="card" style="margin:0 16px">${favs.length ? favs.map((f) => `<div class="li" data-use="${esc(f.id)}">
+          <div class="l">${esc(f.content || catName(f.categoryId))}<div class="s">${esc(catName(f.categoryId))} · ${esc(assetName(f.assetId))}</div></div>
+          <div class="r num ${f.type === 'income' ? 'inc' : 'exp'}">${f.amount != null ? won(f.amount) : ''}</div>
+          <button class="mini-btn" data-rm="${esc(f.id)}">빼기</button></div>`).join('')
+        : '<div class="empty">아직 없어요. 내역을 열고 "즐겨찾기에 추가"를 누르면 여기 생겨요.</div>'}</div>`;
+      body.querySelectorAll('[data-use]').forEach((r) => r.onclick = (ev) => {
+        if (ev.target.closest('[data-rm]')) return;
+        const f = favs.find((x) => x.id === r.dataset.use);
+        close();
+        const { id, ...rest } = f;
+        openEntry({ ...rest, amount: rest.amount ?? '', ...newDraft(ui) });
+      });
+      body.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => {
+        await store.saveSettings({ favorites: favs.filter((x) => x.id !== b.dataset.rm) });
+        draw();
+      });
+    };
+    draw();
+  });
+}
+
+let merchantCache = null;
+function smsContext() {
+  // Learning from ~10k past messages takes a moment, so keep it until the data changes.
+  const key = state.tx.length;
+  if (!merchantCache || merchantCache.key !== key) {
+    merchantCache = { key, smsMap: learnSms(state.tx), merchants: learnMerchants(state.tx), seen: new Set(state.tx.filter((e) => e.sms).map((e) => smsKey(e.sms))) };
+  }
+  return { assets: state.assets, smsMap: merchantCache.smsMap, merchants: merchantCache.merchants, learned: derived().learned, now: new Date(), seen: merchantCache.seen };
+}
+
+function smsKey(t) { return String(t).replace(/\[Web발신\]/g, '').replace(/\s+/g, ''); }
+
+/**
+ * Text-message entry. start: 'clipboard' reads the clipboard at once (needs the tap that opened it),
+ * 'file' opens the file picker, a string is parsed straight away.
+ */
+export function openSms(ui, start = null) {
+  sheet('문자로 입력', (body, close) => {
+    let drafts = null;
+    const drawInput = () => {
+      body.innerHTML = `<div class="form">
+        <button class="btn" data-paste>복사한 문자 붙여넣기</button>
+        <button class="btn ghost" data-file>모아둔 문자 파일 불러오기</button>
+        <p class="note">카드·은행 문자를 길게 눌러 복사한 뒤 위 버튼을 누르세요. 아래 칸에 직접 붙여 넣어도 돼요. 여러 개를 한꺼번에 넣어도 돼요.</p>
+        <div class="fields"><div class="field" style="grid-template-columns:1fr"><textarea data-text rows="7" placeholder="[Web발신]&#10;○○카드 승인&#10;12,000원 일시불&#10;12/14 12:30 가게이름"></textarea></div></div>
+        <button class="btn ghost" data-parse>칸에 넣은 문자 읽기</button></div>`;
+      const ta = body.querySelector('[data-text]');
+      body.querySelector('[data-parse]').onclick = () => parse(ta.value);
+      body.querySelector('[data-paste]').onclick = () => fromClipboard(ta);
+      body.querySelector('[data-file]').onclick = fromFile;
+    };
+    const fromClipboard = async (ta) => {
+      try {
+        const t = await navigator.clipboard.readText();
+        if (ta) ta.value = t;
+        parse(t);
+      } catch { toast('붙여넣기를 하지 못했어요. 아래 칸을 길게 눌러 붙여 넣어 주세요', 3000); }
+    };
+    const fromFile = () => {
+      const i = document.createElement('input');
+      i.type = 'file';
+      i.onchange = async () => { const f = i.files[0]; if (f) parse(await f.text(), true); };
+      i.click();
+    };
+    const parse = (text, fromFileList = false) => {
+      const c = smsContext();
+      const all = splitMessages(text).map((m) => parseSms(m, c)).filter(Boolean);
+      drafts = all.map((d) => {
+        const dup = c.seen.has(smsKey(d.sms));
+        return { ...d, assetId: d.assetId || defaultAssetId(), keep: !dup, dup };
+      });
+      if (!drafts.length) return toast('카드·은행 문자를 찾지 못했어요. 문자를 그대로 복사했는지 봐 주세요', 3000);
+      if (fromFileList) drafts.reverse();
+      drawList();
+    };
+    const drawList = () => {
+      const dups = drafts.filter((d) => d.dup).length;
+      body.innerHTML = `<div class="form"><p class="note">읽은 내용을 확인하고 저장하세요. 분류와 내용은 예전 기록을 보고 채웠어요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}</p>
+        ${drafts.map((d, i) => `<div class="card" style="margin:0 0 10px">
+          <div class="li"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-keep="${i}" ${d.keep ? 'checked' : ''}>
+            <div class="l"><b>${esc(d.content || '(가게 이름 없음)')}</b><div class="s">${d.date} ${d.time} · ${esc(catName(d.categoryId))}${d.dup ? ' · 이미 적은 문자' : ''}</div></div></label>
+            <div class="r num ${d.type === 'income' ? 'inc' : 'exp'}">${won(d.amount)}</div></div>
+          <div class="field" style="border-top:1px solid var(--line)"><label>자산</label><select data-asset="${i}">${assetOptions(d.assetId)}</select></div>
+          <div class="li" data-edit="${i}" style="justify-content:center;color:var(--accent);font-size:14px">자세히 고치기</div>
+        </div>`).join('')}
+        <button class="btn" data-saveall>${drafts.filter((d) => d.keep).length}건 저장</button>
+        <button class="btn ghost" data-back>다시 붙여넣기</button></div>`;
+      body.querySelectorAll('[data-keep]').forEach((c) => c.onchange = () => { drafts[c.dataset.keep].keep = c.checked; drawList(); });
+      body.querySelectorAll('[data-asset]').forEach((s) => s.onchange = () => { drafts[s.dataset.asset].assetId = s.value; });
+      body.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => {
+        const d = drafts[b.dataset.edit];
+        drafts.splice(Number(b.dataset.edit), 1);
+        const { keep, dup, ...rest } = d;
+        if (!drafts.length) close(); else drawList();
+        openEntry(rest);
+      });
+      body.querySelector('[data-back]').onclick = drawInput;
+      body.querySelector('[data-saveall]').onclick = async () => {
+        const keep = drafts.filter((d) => d.keep);
+        for (const d of keep) {
+          const { keep: _, dup: __, ...rest } = d;
+          if (!rest.categoryId) delete rest.categoryId;
+          await store.saveTx(rest);
+        }
+        close();
+        toast(`${keep.length}건 저장했어요`);
+      };
+    };
+    drawInput();
+    if (start === 'clipboard') fromClipboard(body.querySelector('[data-text]'));
+    else if (start === 'file') fromFile();
+    else if (typeof start === 'string' && start.trim()) { body.querySelector('[data-text]').value = start; parse(start); }
+  }, { full: true });
+}
