@@ -69,11 +69,11 @@ export function render(ui) {
   if (ui.statsView === 'budget') body = budget(ui, list, range);
   else if (ui.statsView === 'content') body = content(ui, list);
   else body = stats(ui, list, range);
-  const unitChips = ui.statsView === 'budget' ? '' : `<div class="chips" style="justify-content:center;padding:6px 0 2px">${UNITS.map(([k, l]) => `<button class="chip ${range.unit === k ? 'on' : ''}" data-act="sunit" data-u="${k}">${l}</button>`).join('')}</div>`;
+  const unitLabel = UNITS.find(([k]) => k === range.unit)[1];
+  const unitBtn = ui.statsView === 'budget' ? '' : `<button class="dd" data-act="unitMenu" aria-label="기간 단위">${unitLabel}<span class="caret">${icon.down}</span></button>`;
   const html = `<header class="topbar">
+      <div class="topbar-row"><div class="seg" style="flex:1;margin:0">${VIEWS.map(([k, l]) => `<button class="${ui.statsView === k ? 'on' : ''}" data-act="sview" data-v="${k}">${l}</button>`).join('')}</div>${unitBtn}</div>
       ${navHtml(ui, range)}
-      <div class="seg">${VIEWS.map(([k, l]) => `<button class="${ui.statsView === k ? 'on' : ''}" data-act="sview" data-v="${k}">${l}</button>`).join('')}</div>
-      ${unitChips}
     </header>${body}`;
   return { html, actions };
 }
@@ -262,6 +262,13 @@ const actions = {
   sview: (t, ui) => { ui.statsView = t.dataset.v; ui.rerender(); },
   stype: (t, ui) => { ui.statsType = t.dataset.t; ui.rerender(); },
   catDetail: (t, ui) => catDetail(ui, t.dataset.c),
+  unitMenu: (t, ui) => {
+    const cur = statsRange(ui).unit;
+    sheet('기간 단위', (body, close) => {
+      body.innerHTML = `<div class="menu">${UNITS.map(([k, l]) => `<button class="menu-item ${k === cur ? 'on' : ''}" data-u="${k}">${l}${k === cur ? '<span class="check">✓</span>' : ''}</button>`).join('')}</div>`;
+      body.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => { close(); actions.sunit(b, ui); });
+    });
+  },
   sunit: (t, ui) => {
     const u = t.dataset.u;
     if (u === 'week' && ui.statsPeriod !== 'week') ui.statsWeek = null;

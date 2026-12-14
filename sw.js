@@ -1,5 +1,5 @@
 // Offline support: keep the app's own files in a versioned cache. Data lives in IndexedDB, not here.
-const VERSION = 'v0.2.0';
+const VERSION = 'v0.2.1';
 const CACHE = 'gagyebu-' + VERSION;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
@@ -10,7 +10,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', (ev) => {
-  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version never stores old files.
+  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (ev) => {
@@ -19,17 +20,16 @@ self.addEventListener('activate', (ev) => {
     .then(() => self.clients.claim()));
 });
 
-// Network first for the page itself (so updates arrive), cache first for everything else.
+// Network first for every app file, so a new version shows up on the next open.
+// The cache is only used when the phone is offline.
 self.addEventListener('fetch', (ev) => {
   const req = ev.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  if (req.mode === 'navigate') {
-    ev.respondWith(fetch(req).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put('index.html', copy));
-      return res;
-    }).catch(() => caches.match('index.html')));
-    return;
-  }
-  ev.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+  const key = req.mode === 'navigate' ? 'index.html' : req;
+  // A page request can't be copied with options, so it is rebuilt from its address.
+  const net = req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache' }) : new Request(req, { cache: 'no-cache' });
+  ev.respondWith(fetch(net).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(key, copy)); }
+    return res;
+  }).catch(() => caches.match(key, { ignoreSearch: true })));
 });

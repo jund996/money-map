@@ -157,3 +157,11 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .banner button { color: var(--accent); font-weight: 700; white-space: nowrap; }
 .drag { color: var(--muted); padding: 0 4px; font-size: 18px; }
 .mini-btn { padding: 6px 10px; border-radius: 9px; background: var(--bg); font-size: 13px; color: var(--sub); }
+
+/* Small dropdown button (stats period unit) and a plain menu sheet */
+.dd { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 7px 8px 7px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 14px; color: var(--text); }
+.dd .caret svg { width: 16px; height: 16px; color: var(--sub); }
+.menu { display: flex; flex-direction: column; padding: 4px 0 12px; }
+.menu-item { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; font-size: 16px; text-align: left; border-bottom: 1px solid var(--line); }
+.menu-item.on { color: var(--accent); font-weight: 600; }
+.menu-item .check { color: var(--accent); }

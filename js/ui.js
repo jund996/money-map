@@ -55,6 +55,7 @@ export const icon = {
   wallet: P('<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12h2"/><path d="M6 6V5a2 2 0 0 1 2-2h9"/>'),
   more: P('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'),
   left: P('<path d="M15 5l-7 7 7 7"/>'),
+  down: P('<path d="M6 9l6 6 6-6"/>'),
   right: P('<path d="M9 5l7 7-7 7"/>'),
   search: P('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>'),
   msg: P('<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8"/>'),
