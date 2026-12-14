@@ -128,7 +128,7 @@ function renderSearch(ui) {
   const types = [['', '전체'], ['expense', '지출'], ['income', '수입'], ['transfer', '이체']];
   const html = `<header class="topbar"><div class="topbar-row"><h1>검색</h1><button class="btn-text" style="color:var(--accent);font-weight:600" data-act="closeSearch">닫기</button></div></header>
     <form class="searchbox" data-searchform><input name="q" value="${esc(s.q)}" placeholder="내용, 메모, 분류, 자산, 금액" autocomplete="off" enterkeyhint="search"></form>
-    <div class="chips" style="padding:0 16px">${types.map(([k, l]) => `<button class="chip ${(s.type || '') === k ? 'on' : ''}" data-act="searchType" data-t="${k}">${l}</button>`).join('')}</div>
+    <div class="chips" style="padding:0 12px">${types.map(([k, l]) => `<button class="chip ${(s.type || '') === k ? 'on' : ''}" data-act="searchType" data-t="${k}">${l}</button>`).join('')}</div>
     ${s.q || s.type ? `${sumStrip(t)}<div class="sub" style="padding:0 20px;font-size:13px">${all.length}건${all.length > 300 ? ' 중 최근 300건' : ''}</div>${byDay(shown).map(dayGroupHtml).join('')}` : '<div class="empty">찾을 말을 적어 주세요.</div>'}`;
   return {
     html, actions,
@@ -194,7 +194,7 @@ function openFavorites(ui) {
   sheet('즐겨찾기', (body, close) => {
     const draw = () => {
       const favs = state.settings.favorites || [];
-      body.innerHTML = `<div class="card" style="margin:0 16px">${favs.length ? favs.map((f) => `<div class="li" data-use="${esc(f.id)}">
+      body.innerHTML = `<div class="card" style="margin:0 12px">${favs.length ? favs.map((f) => `<div class="li" data-use="${esc(f.id)}">
           <div class="l">${esc(f.content || catName(f.categoryId))}<div class="s">${esc(catName(f.categoryId))} · ${esc(assetName(f.assetId))}</div></div>
           <div class="r num ${f.type === 'income' ? 'inc' : 'exp'}">${f.amount != null ? won(f.amount) : ''}</div>
           <button class="mini-btn" data-rm="${esc(f.id)}">빼기</button></div>`).join('')
@@ -280,7 +280,7 @@ export function openSms(ui, start = null) {
     const drawList = () => {
       const dups = drafts.filter((d) => d.dup).length;
       body.innerHTML = `<div class="form"><p class="note">읽은 내용을 확인하고 저장하세요. 분류와 내용은 예전 기록을 보고 채웠어요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}</p>
-        ${drafts.map((d, i) => `<div class="card" style="margin:0 0 10px">
+        ${drafts.map((d, i) => `<div class="card" style="margin:0 0 8px">
           <div class="li"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-keep="${i}" ${d.keep ? 'checked' : ''}>
             <div class="l"><b>${esc(d.content || '(가게 이름 없음)')}</b><div class="s">${d.date} ${d.time} · ${esc(catName(d.categoryId))}${d.dup ? ' · 이미 적은 문자' : ''}</div></div></label>
             <div class="r num ${d.type === 'income' ? 'inc' : 'exp'}">${won(d.amount)}</div></div>

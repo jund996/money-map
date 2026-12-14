@@ -9,7 +9,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 
-export const APP_VERSION = '0.2.4';
+export const APP_VERSION = '0.2.5';
 
 export function render(ui) {
   const s = state.settings;
@@ -145,7 +145,7 @@ function previewImport(data) {
   sheet('편한가계부 가져오기', (body, close) => {
     body.innerHTML = `<div class="form">
       <p class="note">아래 숫자가 편한가계부 화면과 같은지 먼저 비교해 보세요.</p>
-      <div class="card" style="margin:0 0 12px"><div class="stat-grid num">
+      <div class="card" style="margin:0 0 8px"><div class="stat-grid num">
         <div><div class="k">내역</div><div class="v">${data.tx.length.toLocaleString()}건</div></div>
         <div><div class="k">기간</div><div class="v" style="font-size:14px">${dates[0] || '-'} ~ ${lastDate}</div></div>
         <div><div class="k">자산 / 부채</div><div class="v" style="font-size:14px">${won(t.assets)} / ${won(t.liabilities)}</div></div>
@@ -349,7 +349,7 @@ async function storage() {
   const persisted = await navigator.storage?.persisted?.();
   const mb = (n) => (n / 1024 / 1024).toFixed(1) + 'MB';
   sheet('저장 공간 상태', (body) => {
-    body.innerHTML = `<div class="form"><div class="card" style="margin:0 0 12px"><div class="stat-grid">
+    body.innerHTML = `<div class="form"><div class="card" style="margin:0 0 8px"><div class="stat-grid">
         <div><div class="k">쓰는 공간</div><div class="v">${est?.usage != null ? mb(est.usage) : '알 수 없음'}</div></div>
         <div><div class="k">쓸 수 있는 공간</div><div class="v">${est?.quota != null ? mb(est.quota) : '알 수 없음'}</div></div>
         <div><div class="k">오래 보관 설정</div><div class="v">${persisted ? '켜짐' : '꺼짐'}</div></div>
@@ -379,7 +379,7 @@ function smsSetup() {
         <p class="note">아이폰은 다른 앱이 문자를 읽지 못하게 막아 두어서, 단축어가 카드 문자를 대신 넘겨줘요. 카드 문자가 오면 단축어가 그 내용을 복사하고 파일에 모아 두고, 이 앱에서는 버튼 한 번으로 넣을 수 있어요.</p>
         <button class="btn ${on ? 'ghost' : ''}" data-toggle>${on ? '끄기' : '켜기'}</button>
         <p class="note">켜 두면 앱을 열 때마다 가계부 화면 위에 "붙여넣기" 버튼이 보여요.</p>
-        <div class="card" style="margin:6px 0 12px"><h3>단축어 설정 (한 번만)</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
+        <div class="card" style="margin:4px 0 8px"><h3>단축어 설정 (한 번만)</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
           1. 단축어 앱 아래 <b>자동화</b> 탭에서 <b>+</b>를 누르고 <b>메시지</b>를 고르세요.<br>
           2. <b>메시지에 포함된 내용</b>에 <b>승인</b>을 적거나, <b>보낸 사람</b>에 카드사 번호를 넣으세요. <b>즉시 실행</b>을 고르고 다음을 누르세요.<br>
           3. <b>새로운 빈 단축어</b>를 고르고 동작 세 개를 차례로 넣으세요.<br>
@@ -388,7 +388,7 @@ function smsSetup() {
           &nbsp;&nbsp;③ <b>클립보드에 복사</b>: 메시지 내용<br>
           4. 저장하면 끝이에요. 동작 이름은 iOS 버전에 따라 조금 다를 수 있어요. 검색 칸에 "추가", "클립보드"를 쳐 보세요.
         </div></div>
-        <div class="card" style="margin:0 0 12px"><h3>쓰는 법</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
+        <div class="card" style="margin:0 0 8px"><h3>쓰는 법</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
           방금 온 문자: 앱을 열고 위쪽 <b>붙여넣기</b>를 누르세요.<br>
           여러 개 한꺼번에: 가계부 화면 아래 말풍선 버튼 → <b>모아둔 문자 파일 불러오기</b> → iCloud Drive의 단축어 폴더에서 <b>가계부문자.txt</b>를 고르세요. 이미 적은 문자는 알아서 빼 드려요.
         </div></div>
