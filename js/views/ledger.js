@@ -36,7 +36,7 @@ export function render(ui) {
     ${ui.ledgerView === 'monthly' ? '' : sumStrip(t)}
     ${body}
     <form class="quick" data-quick>
-      <button type="button" class="qbtn" data-act="sms" aria-label="문자 붙여넣기">${icon.msg}</button>
+      <button type="button" class="qbtn" data-act="sms" aria-label="복사한 문자 붙여넣기">${icon.msg}</button>
       <input name="q" placeholder="예: 점심 9000" autocomplete="off" enterkeyhint="done">
       <button type="button" class="fab" data-act="add" aria-label="새 내역">+</button>
     </form>`;
@@ -185,7 +185,7 @@ const actions = {
   closeSearch: (t, ui) => { ui.search = null; ui.rerender(); },
   searchType: (t, ui) => { ui.search.type = t.dataset.t; ui.rerender(); },
   favorites: (t, ui) => openFavorites(ui),
-  sms: (t, ui) => openSms(ui),
+  sms: (t, ui) => openSms(ui, 'clipboard'),
   smsClip: (t, ui) => { ui.smsPrompt = false; ui.rerender(); openSms(ui, 'clipboard'); },
   backupNow: (t, ui) => ui.backup(),
 };
@@ -238,7 +238,7 @@ export function openSms(ui, start = null) {
       body.innerHTML = `<div class="form">
         <button class="btn" data-paste>복사한 문자 붙여넣기</button>
         <button class="btn ghost" data-file>모아둔 문자 파일 불러오기</button>
-        <p class="note">카드·은행 문자를 길게 눌러 복사한 뒤 위 버튼을 누르세요. 아래 칸에 직접 붙여 넣어도 돼요. 여러 개를 한꺼번에 넣어도 돼요.</p>
+        <p class="note">카드·은행 문자를 길게 눌러 복사한 뒤 위 버튼을 누르세요. 다음부터는 아래 문자 버튼만 눌러도 바로 읽어요. 아래 칸에 직접 붙여 넣어도 돼요. 여러 개를 한꺼번에 넣어도 돼요.</p>
         <div class="fields"><div class="field" style="grid-template-columns:1fr"><textarea data-text rows="7" placeholder="[Web발신]&#10;○○카드 승인&#10;12,000원 일시불&#10;12/14 12:30 가게이름"></textarea></div></div>
         <button class="btn ghost" data-parse>칸에 넣은 문자 읽기</button></div>`;
       const ta = body.querySelector('[data-text]');
@@ -250,7 +250,7 @@ export function openSms(ui, start = null) {
       try {
         const t = await navigator.clipboard.readText();
         if (ta) ta.value = t;
-        parse(t);
+        parse(t, false, true);
       } catch { toast('붙여넣기를 하지 못했어요. 아래 칸을 길게 눌러 붙여 넣어 주세요', 3000); }
     };
     const fromFile = () => {
@@ -259,7 +259,8 @@ export function openSms(ui, start = null) {
       i.onchange = async () => { const f = i.files[0]; if (f) parse(await f.text(), true); };
       i.click();
     };
-    const parse = (text, fromFileList = false) => {
+    // direct: one new message goes straight to the entry form as a draft.
+    const parse = (text, fromFileList = false, direct = false) => {
       const c = smsContext();
       const all = splitMessages(text).map((m) => parseSms(m, c)).filter(Boolean);
       drafts = all.map((d) => {
@@ -268,6 +269,12 @@ export function openSms(ui, start = null) {
       });
       if (!drafts.length) return toast('카드·은행 문자를 찾지 못했어요. 문자를 그대로 복사했는지 봐 주세요', 3000);
       if (fromFileList) drafts.reverse();
+      if (direct && drafts.length === 1 && !drafts[0].dup) {
+        const { keep, dup, ...rest } = drafts[0];
+        close();
+        openEntry(rest);
+        return;
+      }
       drawList();
     };
     const drawList = () => {
