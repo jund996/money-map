@@ -11,17 +11,15 @@ export function render(ui) {
   const { balances, groupById } = derived();
   const t = assetTotals(state.assets, balances);
   const groups = [...state.groups].sort((a, b) => a.order - b.order);
-  // Assets whose balance is 0 are hidden by default; the top-bar button switches that.
-  const hideZero = state.settings.hideZeroAssets !== false;
-  const isZero = (a) => Math.abs(balances.get(a.id) || 0) < 0.5;
-  const zeroCount = state.assets.filter((a) => a.status !== 'archived' && isZero(a)).length;
-  const show = (a) => (a.status !== 'archived' || ui.showArchived) && !(hideZero && isZero(a));
+  // Assets set to "숨기기" stay out of this list until "숨긴 자산 보기" is on. Totals still count them.
+  const show = (a) => a.status === 'archived' ? ui.showArchived : a.status !== 'hidden' || ui.showHidden;
   let body = '';
   const sections = [...groups, { id: null, name: '그룹 없음' }];
   for (const g of sections) {
-    const items = state.assets.filter((a) => (a.groupId || null) === g.id && show(a)).sort((a, b) => a.order - b.order);
+    const inGroup = state.assets.filter((a) => (a.groupId || null) === g.id);
+    const items = inGroup.filter(show).sort((a, b) => a.order - b.order);
     if (!items.length) continue;
-    const sum = items.filter((a) => a.status !== 'archived' && a.includeInTotal !== false).reduce((s, a) => s + (balances.get(a.id) || 0), 0);
+    const sum = inGroup.filter((a) => a.status !== 'archived' && a.includeInTotal !== false).reduce((s, a) => s + (balances.get(a.id) || 0), 0);
     body += `<div class="card"><div class="grp-head"><span>${esc(g.name)}</span><span class="num">${won(sum)}</span></div>
       ${items.map((a) => {
         const v = balances.get(a.id) || 0;
@@ -31,15 +29,44 @@ export function render(ui) {
       }).join('')}</div>`;
   }
   const archived = state.assets.filter((a) => a.status === 'archived').length;
-  const html = `<header class="topbar"><div class="topbar-row"><h1>자산</h1><div style="display:flex;gap:6px">${zeroCount ? `<button class="mini-btn${hideZero ? ' on' : ''}" data-act="toggleZero" aria-pressed="${hideZero}">${hideZero ? `0원 숨김 ${zeroCount}` : '0원 보기 중'}</button>` : ''}<button class="mini-btn" data-act="newAsset">자산 추가</button></div></div></header>
+  const hidden = state.assets.filter((a) => a.status === 'hidden').length;
+  const html = `<header class="topbar"><div class="topbar-row"><h1>자산</h1><div style="display:flex;gap:6px"><button class="mini-btn" data-act="pickHidden">숨길 자산</button><button class="mini-btn" data-act="newAsset">자산 추가</button></div></div></header>
     <div class="sumstrip num">
       <div><div class="k">자산</div><div class="v inc">${won(t.assets)}</div></div>
       <div><div class="k">부채</div><div class="v exp">${won(t.liabilities)}</div></div>
       <div><div class="k">합계</div><div class="v">${won(t.net)}</div></div>
     </div>
     ${body}
-    ${archived ? `<div class="form"><button class="btn ghost" data-act="toggleArchived">${ui.showArchived ? '삭제한 자산 숨기기' : `삭제한 자산 ${archived}개 보기`}</button></div>` : ''}`;
+    ${hidden || archived ? '<div class="form">' : ''}
+    ${hidden ? `<button class="btn ghost" data-act="toggleHidden">${ui.showHidden ? '숨긴 자산 가리기' : `숨긴 자산 ${hidden}개 보기`}</button>` : ''}
+    ${archived ? `<div><button class="btn ghost" data-act="toggleArchived">${ui.showArchived ? '삭제한 자산 숨기기' : `삭제한 자산 ${archived}개 보기`}</button></div>` : ''}
+    ${hidden || archived ? '</div>' : ''}`;
   return { html, actions };
+}
+
+// Tick the assets to keep off the 자산 list. Each tap saves at once; totals don't change.
+function pickHidden() {
+  sheet('숨길 자산 고르기', (body) => {
+    const draw = () => {
+      const groups = [...state.groups].sort((a, b) => a.order - b.order);
+      const { balances } = derived();
+      const sections = [...groups, { id: null, name: '그룹 없음' }];
+      body.innerHTML = `<div class="form"><p class="note">체크한 자산은 자산 목록에서 숨겨요. 합계와 내역은 그대로예요.</p></div>` + sections.map((g) => {
+        const items = state.assets.filter((a) => (a.groupId || null) === g.id && a.status !== 'archived').sort((a, b) => a.order - b.order);
+        if (!items.length) return '';
+        return `<div class="card"><div class="grp-head"><span>${esc(g.name)}</span></div>${items.map((a) => {
+          const v = balances.get(a.id) || 0;
+          return `<label class="li"><input type="checkbox" data-hide="${esc(a.id)}" ${a.status === 'hidden' ? 'checked' : ''} style="width:18px;height:18px;margin:0">
+            <div class="l">${esc(a.name)}</div><div class="r num ${v < 0 ? 'exp' : v > 0 ? 'inc' : 'mut'}">${won(v)}</div></label>`;
+        }).join('')}</div>`;
+      }).join('');
+      body.querySelectorAll('[data-hide]').forEach((c) => c.onchange = async () => {
+        const a = derived().assetById.get(c.dataset.hide);
+        if (a) await store.saveItem('assets', { ...a, status: c.checked ? 'hidden' : 'active' });
+      });
+    };
+    draw();
+  }, { full: true });
 }
 
 function assetSheet(id) {
@@ -158,10 +185,6 @@ const actions = {
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },
-  toggleZero: async (t, ui) => {
-    const hide = state.settings.hideZeroAssets === false;
-    await store.saveSettings({ hideZeroAssets: hide });
-    toast(hide ? '잔액 0원인 자산을 숨겼어요' : '잔액 0원인 자산도 보여요');
-    ui.rerender();
-  },
+  toggleHidden: (t, ui) => { ui.showHidden = !ui.showHidden; ui.rerender(); },
+  pickHidden: () => pickHidden(),
 };
