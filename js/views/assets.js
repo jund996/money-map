@@ -11,7 +11,11 @@ export function render(ui) {
   const { balances, groupById } = derived();
   const t = assetTotals(state.assets, balances);
   const groups = [...state.groups].sort((a, b) => a.order - b.order);
-  const show = (a) => a.status !== 'archived' || ui.showArchived;
+  // Assets whose balance is 0 are hidden by default; the top-bar button switches that.
+  const hideZero = state.settings.hideZeroAssets !== false;
+  const isZero = (a) => Math.abs(balances.get(a.id) || 0) < 0.5;
+  const zeroCount = state.assets.filter((a) => a.status !== 'archived' && isZero(a)).length;
+  const show = (a) => (a.status !== 'archived' || ui.showArchived) && !(hideZero && isZero(a));
   let body = '';
   const sections = [...groups, { id: null, name: '그룹 없음' }];
   for (const g of sections) {
@@ -27,7 +31,7 @@ export function render(ui) {
       }).join('')}</div>`;
   }
   const archived = state.assets.filter((a) => a.status === 'archived').length;
-  const html = `<header class="topbar"><div class="topbar-row"><h1>자산</h1><button class="mini-btn" data-act="newAsset">자산 추가</button></div></header>
+  const html = `<header class="topbar"><div class="topbar-row"><h1>자산</h1><div style="display:flex;gap:6px">${zeroCount ? `<button class="mini-btn${hideZero ? ' on' : ''}" data-act="toggleZero" aria-pressed="${hideZero}">${hideZero ? `0원 숨김 ${zeroCount}` : '0원 보기 중'}</button>` : ''}<button class="mini-btn" data-act="newAsset">자산 추가</button></div></div></header>
     <div class="sumstrip num">
       <div><div class="k">자산</div><div class="v inc">${won(t.assets)}</div></div>
       <div><div class="k">부채</div><div class="v exp">${won(t.liabilities)}</div></div>
@@ -154,4 +158,10 @@ const actions = {
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },
+  toggleZero: async (t, ui) => {
+    const hide = state.settings.hideZeroAssets === false;
+    await store.saveSettings({ hideZeroAssets: hide });
+    toast(hide ? '잔액 0원인 자산을 숨겼어요' : '잔액 0원인 자산도 보여요');
+    ui.rerender();
+  },
 };
