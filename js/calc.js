@@ -117,10 +117,14 @@ export function cardBill(asset, tx, today) {
   if (!c || !c.payDay) return null;
   const dayIn = (y, m, d) => Math.min(d, new Date(y, m, 0).getDate());
   const ymdOf = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(dayIn(y, m, d)).padStart(2, '0')}`;
+  // 정산일 is the first day of a billing cycle (as in the old app): with 정산일 1일,
+  // the cycle runs from the 1st to the month's last day, so the bill closes the day before.
   let [y, m] = today.split('-').map(Number);
-  const close = c.closeDay || 31;
-  let lastClose = ymdOf(y, m, close);
-  if (lastClose >= today) { m -= 1; if (m < 1) { m = 12; y -= 1; } lastClose = ymdOf(y, m, close); }
+  const start = c.closeDay || 1;
+  let cycleStart = ymdOf(y, m, start);
+  if (cycleStart > today) { m -= 1; if (m < 1) { m = 12; y -= 1; } cycleStart = ymdOf(y, m, start); }
+  const prev = new Date(cycleStart + 'T00:00:00'); prev.setDate(prev.getDate() - 1);
+  const lastClose = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}-${String(prev.getDate()).padStart(2, '0')}`;
   let [py, pm] = lastClose.split('-').map(Number);
   let dueDate = ymdOf(py, pm, c.payDay);
   if (dueDate <= lastClose) { pm += 1; if (pm > 12) { pm = 1; py += 1; } dueDate = ymdOf(py, pm, c.payDay); }

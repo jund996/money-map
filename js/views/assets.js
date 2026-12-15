@@ -66,7 +66,7 @@ function cardGroupHtml(g, items, counted, balances) {
       <div class="num ${unpaidSum > 0 ? 'exp' : ''}"><small>미결제금액</small>${won(unpaidSum)}</div></div>
     ${items.map((a) => {
       const b = bills.get(a.id);
-      const info = b ? `${md(b.dueDate)} 결제 · 정산 ${a.card.closeDay ? a.card.closeDay + '일' : '말일'}` : '결제일 없음';
+      const info = b ? `${md(b.dueDate)} 결제 · 정산 ${a.card.closeDay || 1}일` : '결제일 없음';
       const sub = subLine(a, info);
       const v = amt(a);
       return `<div class="li cols" data-act="asset" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${esc(sub)}</div></div>
@@ -162,10 +162,10 @@ export function editAsset(a = null) {
         <div class="field"><label>합계 포함</label><input type="checkbox" data-f="includeInTotal" ${x.includeInTotal === false ? '' : 'checked'} style="width:auto;justify-self:start"></div>
       </div>
       <div data-cardbox ${cardOn(x.groupId) ? '' : 'hidden'}>
-      <p class="note">정산일까지 쓴 금액이 그다음 결제일에 나가요. 예를 들어 결제일 14일, 정산일 말일이면 지난달 1일부터 말일까지 쓴 금액이 이번 달 14일에 나가요.</p>
+      <p class="note">정산일부터 다음 달 정산일 전날까지 쓴 금액이 그다음 결제일에 나가요. 예를 들어 정산일 1일, 결제일 13일이면 지난달 1일부터 말일까지 쓴 금액이 이번 달 13일에 나가요.</p>
       <div class="fields">
         <div class="field"><label>결제일</label><input inputmode="numeric" data-c="payDay" value="${esc(x.card.payDay ?? '')}" placeholder="예: 14"></div>
-        <div class="field"><label>정산일</label><input inputmode="numeric" data-c="closeDay" value="${esc(x.card.closeDay ?? '')}" placeholder="비우면 말일"></div>
+        <div class="field"><label>정산일</label><input inputmode="numeric" data-c="closeDay" value="${esc(x.card.closeDay ?? '')}" placeholder="비우면 1일"></div>
         <div class="field"><label>출금 통장</label><select data-c="linkedAssetId"><option value="">없음</option>${banks.map((b) => `<option value="${esc(b.id)}" ${b.id === x.card.linkedAssetId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
       </div></div>
       <div class="fields"><div class="field"><label>메모</label><textarea data-f="memo" rows="1">${esc(x.memo || '')}</textarea></div></div>
