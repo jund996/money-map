@@ -6,8 +6,9 @@ import { inRange, totals, categoryBreakdown, byDay, normKey } from '../calc.js';
 import { esc, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, donut, PALETTE, dayGroupHtml } from './common.js';
 import { icon } from '../ui.js';
+import { coachView, autoBudget, notePlan } from './coach.js';
 
-const VIEWS = [['stats', '통계'], ['budget', '예산'], ['content', '내용']];
+const VIEWS = [['stats', '통계'], ['budget', '예산 코치'], ['content', '내용']];
 const UNITS = [['week', '주별'], ['month', '월별'], ['year', '연별'], ['range', '기간']];
 
 /** Monday of the week that holds date s. */
@@ -66,7 +67,7 @@ export function render(ui) {
   const range = statsRange(ui);
   const list = inRange(state.tx, range.start, range.end);
   let body;
-  if (ui.statsView === 'budget') body = budget(ui, list, range);
+  if (ui.statsView === 'budget') body = budget(ui);
   else if (ui.statsView === 'content') body = content(ui, list);
   else body = stats(ui, list, range);
   const unitLabel = UNITS.find(([k]) => k === range.unit)[1];
@@ -107,35 +108,8 @@ function stats(ui, list, range) {
     ${sumRow}${rows || '<div class="empty">이 기간에는 내역이 없어요.</div>'}</div>`;
 }
 
-function budget(ui, list, range) {
-  const spent = categoryBreakdown(list, 'expense');
-  const byCat = new Map(spent.rows.map((r) => [r.categoryId, r.amount]));
-  const today = todayYmd();
-  const inPeriod = today >= range.start && today <= range.end;
-  const daysLeft = inPeriod ? Math.round((parseYmd(range.end) - parseYmd(today)) / 86400000) + 1 : 0;
-  const bar = (used, limit) => {
-    const pct = limit > 0 ? (used / limit) * 100 : 0;
-    return `<div class="bar ${pct > 100 ? 'over' : ''}"><i style="width:${Math.min(pct, 100)}%"></i></div>`;
-  };
-  const total = state.budgets.find((b) => !b.categoryId);
-  const cats = state.budgets.filter((b) => b.categoryId).sort((a, b) => b.amount - a.amount);
-  let html = '';
-  if (total) {
-    const left = total.amount - spent.total;
-    html += `<div class="card"><div class="li" style="display:block">
-      <div style="display:flex;justify-content:space-between"><b>전체 예산</b><span class="num">${won(spent.total)} / ${won(total.amount)}</span></div>
-      ${bar(spent.total, total.amount)}
-      <div class="sub" style="font-size:13px;margin-top:6px">${left >= 0 ? `${won(left)}원 남았어요` : `${won(-left)}원 넘었어요`}${inPeriod && left > 0 ? ` · 하루 ${won(left / daysLeft)}원씩 쓸 수 있어요` : ''}</div></div></div>`;
-  }
-  if (cats.length) {
-    html += `<div class="card"><h3>분류별 예산</h3>${cats.map((b) => {
-      const used = byCat.get(b.categoryId) || 0;
-      return `<div class="li" style="display:block"><div style="display:flex;justify-content:space-between"><span>${esc(catName(b.categoryId))}</span>
-        <span class="num ${used > b.amount ? 'exp' : ''}">${won(used)} / ${won(b.amount)}</span></div>${bar(used, b.amount)}</div>`;
-    }).join('')}</div>`;
-  }
-  if (!total && !cats.length) html += '<div class="empty">아직 예산이 없어요. 한 달에 쓸 돈을 정해 두면 얼마나 남았는지 보여 드려요.</div>';
-  return html + '<div class="form"><button class="btn ghost" data-act="editBudget">예산 정하기</button></div>';
+function budget(ui) {
+  return coachView(ui);
 }
 
 function content(ui, list) {
@@ -244,6 +218,7 @@ function editBudget() {
         if (Number.isFinite(v) && v > 0) await store.saveItem('budgets', { ...(old || {}), categoryId: k || null, amount: v });
         else if (old) await store.deleteItem('budgets', old.id);
       }
+      await notePlan();
       close(); toast('예산을 저장했어요');
     };
   }, { full: true });
@@ -281,4 +256,5 @@ const actions = {
   pickRange: (t, ui) => pickRange(ui),
   noop: () => {},
   editBudget: () => editBudget(),
+  autoBudget: (t, ui) => autoBudget(ui),
 };

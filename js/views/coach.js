@@ -1,0 +1,223 @@
+// 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
+import * as store from '../store.js';
+import { state, catName } from '../store.js';
+import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
+import { esc, sheet, toast } from '../ui.js';
+import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey } from '../coach.js';
+
+const TONE = { calm: 'good', track: 'good', ok: 'good', warn: 'warn', risk: 'bad', over: 'bad' };
+const LABEL = { calm: '여유', track: '순항', ok: '달성', warn: '주의', risk: '위험', over: '초과' };
+const ORDER = { over: 0, risk: 1, warn: 2, track: 3, calm: 4, ok: 5 };
+
+/** 1,234,567 -> "123만원"; small amounts stay in won. */
+export function man(v) {
+  const a = Math.abs(Math.round(v));
+  return a >= 10000 ? `${Math.round(a / 10000).toLocaleString('ko-KR')}만원` : `${won(a)}원`;
+}
+
+const coachSettings = () => state.settings.coach || {};
+
+function fixedSet(h) {
+  const saved = coachSettings().fixed;
+  return new Set(Array.isArray(saved) ? saved : h.autoFixed);
+}
+
+function context(ui) {
+  const sd = state.settings.monthStartDay;
+  const mx = monthlyExpense(state.tx, sd);
+  const h = history(mx, ui.year, ui.month);
+  return { sd, mx, h, fixed: fixedSet(h) };
+}
+
+const watch = (cats) => {
+  if (!cats.length) return '';
+  const names = cats.slice(0, 2).map((c) => catName(c.categoryId)).join(', ');
+  return ` 다만 ${names}${cats.length > 2 ? ` 외 ${cats.length - 2}개` : ''}는 조심해요.`;
+};
+
+function message(p) {
+  const t = p.total;
+  const gap = t.forecast - t.limit;
+  const cats = p.cats.filter((c) => c.status === 'risk' || c.status === 'over').sort((a, b) => b.forecast / b.limit - a.forecast / a.limit);
+  const hot = cats[0] ? `${catName(cats[0].categoryId)}부터 줄여 보면 좋아요.` : '';
+  switch (t.status) {
+    case 'over': return `예산을 ${man(t.spent - t.limit)} 넘었어요. 남은 ${p.left + 1}일은 꼭 필요한 데만 써 봐요.`;
+    case 'risk': return `지금 속도면 월말에 예산보다 ${man(gap)} 더 쓰게 돼요. ${hot}`.trim();
+    case 'warn': return `이 속도면 예산을 ${man(gap)} 넘겨요. 남은 기간 하루 ${man(t.todayLimit)} 안쪽이면 지킬 수 있어요.`;
+    case 'track': return `예산 안에서 잘 가고 있어요. 지금 페이스만 지키면 돼요.${watch(cats)}`;
+    case 'calm': return `이대로면 월말에 ${man(-gap)} 남아요. 아주 좋은 흐름이에요!${watch(cats)}`;
+    case 'ok': return `예산보다 ${man(t.limit - t.spent)} 덜 썼어요. 잘 지켰어요!`;
+    default: return '';
+  }
+}
+
+function pbar(spent, limit, expected, status) {
+  const pct = limit > 0 ? Math.min(100, (spent / limit) * 100) : 0;
+  const mark = expected != null && limit > 0 ? `<u style="left:${Math.min(100, (expected / limit) * 100)}%"></u>` : '';
+  return `<div class="pbar ${TONE[status] || ''}"><i style="width:${pct}%"></i>${mark}</div>`;
+}
+
+function hero(ui, p) {
+  const t = p.total;
+  const st = t.status;
+  const pill = st ? `<span class="pill ${TONE[st]}">${LABEL[st]}</span>` : '';
+  const level = coachSettings().level ? ` · ${levelOf(coachSettings().level).label}` : '';
+  let grid;
+  if (p.current) {
+    const todayLeft = Math.max(0, t.todayLimit - t.todaySpent);
+    grid = `<div class="coach-grid">
+      <div><small>월말 예상</small><b class="num ${t.forecast > t.limit ? 'exp' : ''}">${won(t.forecast)}</b></div>
+      <div><small>남은 예산</small><b class="num ${t.limit < t.spent ? 'exp' : ''}">${won(t.limit - t.spent)}</b></div>
+      <div><small>오늘 더 써도 되는 돈</small><b class="num">${won(todayLeft)}</b></div></div>`;
+  } else grid = `<div class="coach-grid two">
+      <div><small>쓴 돈</small><b class="num">${won(t.spent)}</b></div>
+      <div><small>${t.spent > t.limit ? '넘은 돈' : '남은 돈'}</small><b class="num ${t.spent > t.limit ? 'exp' : ''}">${won(Math.abs(t.limit - t.spent))}</b></div></div>`;
+  const note = p.current ? `<div class="coach-legend">세로선은 오늘까지 쓰면 딱 맞는 금액이에요 · ${p.totalDays - p.left}일째 / ${p.totalDays}일</div>` : '';
+  return `<div class="card coach-hero">
+    <div class="coach-top"><span class="coach-title">${ui.month}월 예산${level}</span>${pill}</div>
+    <div class="coach-msg">${p.current || p.past ? esc(message(p)) : '아직 시작 전인 달이에요.'}</div>
+    <div class="coach-amt"><b class="num">${won(t.spent)}</b><span class="num"> / ${won(t.limit)}</span></div>
+    ${pbar(t.spent, t.limit, p.current ? t.expected : null, st)}${note}${grid}</div>`;
+}
+
+function catCard(p) {
+  if (!p.cats.length) return '';
+  const rows = [...p.cats].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || b.usedPct - a.usedPct).map((c) => {
+    let sub;
+    if (c.status === 'over') sub = `${man(c.spent - c.limit)} 넘었어요`;
+    else if (p.current && (c.status === 'risk' || c.status === 'warn')) sub = `이 속도면 월말 ${man(c.forecast)} (예산의 ${Math.round((c.forecast / c.limit) * 100)}%)`;
+    else sub = `${man(c.limit - c.spent)} 남았어요`;
+    const tag = c.status ? `<span class="tag ${TONE[c.status]}">${LABEL[c.status]}</span>` : '';
+    return `<div class="li coach-cat"><div class="l"><div class="coach-row"><span>${esc(catName(c.categoryId))}${c.fixed ? ' <span class="tag">고정</span>' : ''}</span>
+        <span class="num"><span class="${c.spent > c.limit ? 'exp' : ''}">${won(c.spent)}</span><span class="mut"> / ${won(c.limit)}</span></span></div>
+      ${pbar(c.spent, c.limit, p.current ? c.expected : null, c.status)}<div class="s">${tag}${esc(sub)}</div></div></div>`;
+  }).join('');
+  return `<div class="card"><h3>분류별 페이스</h3>${rows}</div>`;
+}
+
+function recordCard(ui, p, ctx) {
+  const items = [];
+  if (p.current || p.past) items.push(['무지출 날', `${p.noSpend}일`, p.noSpend ? 'good' : '']);
+  if (p.current && p.prevSame != null && p.total) {
+    const d = p.total.spent - p.prevSame;
+    items.push(['지난달 같은 날보다', `${man(d)} ${d > 0 ? '더' : '덜'}`, d > 0 ? 'bad' : 'good']);
+  }
+  const plans = coachSettings().plans;
+  const n = streak(ctx.mx, plans, ui.year, ui.month);
+  items.push(['연속 달성', n ? `${n}개월째` : '이번 달이 첫 도전', n ? 'good' : '']);
+  return `<div class="card"><h3>이번 달 기록</h3><div class="coach-stats">${items.map(([l, v, tone]) => `<div><small>${l}</small><b class="${tone}">${esc(v)}</b></div>`).join('')}</div></div>`;
+}
+
+function historyCard(ui, p, ctx) {
+  const plans = coachSettings().plans || {};
+  const totalB = p.total?.limit || 0;
+  const keys = [];
+  for (let i = 6; i >= 0; i--) { const q = shiftMonth(ui.year, ui.month, -i); keys.push([q, ymKey(q.year, q.month)]); }
+  const vals = keys.map(([q, k]) => ({ q, k, v: ctx.mx.get(k)?.total || 0, plan: plans[k]?.total ?? totalB }));
+  const max = Math.max(1, ...vals.map((x) => Math.max(x.v, x.plan)));
+  const pastKept = vals.slice(0, 6).filter((x) => x.v > 0 && x.v <= x.plan).length;
+  const bars = vals.map((x, i) => {
+    const cur = i === vals.length - 1;
+    const over = x.v > x.plan;
+    return `<div class="hb ${cur ? 'cur' : ''}"><div class="hb-col"><i class="${over ? 'bad' : 'good'}" style="height:${(x.v / max) * 100}%"></i>
+      <u style="bottom:${(x.plan / max) * 100}%"></u></div><small>${x.q.month}월</small></div>`;
+  }).join('');
+  return `<div class="card"><h3>최근 6개월</h3><div class="hist">${bars}</div>
+    <div class="coach-legend" style="padding:0 10px 8px">가로선은 그달 예산이에요. 지난 6개월 중 ${pastKept}번 예산 안에서 썼어요${vals.slice(0, 6).some((x) => !plans[x.k]) ? ' (기록이 없는 달은 지금 예산 기준)' : ''}.</div></div>`;
+}
+
+export function coachView(ui) {
+  const ctx = context(ui);
+  const budgets = state.budgets;
+  const buttons = `<div class="form"><button class="btn" data-act="autoBudget">예산 자동으로 짜기</button>
+    <button class="btn ghost" data-act="editBudget">직접 정하기</button></div>`;
+  if (!budgets.some((b) => !b.categoryId)) {
+    return `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">예산 코치</span></div>
+      <div class="coach-msg">지난 지출을 보고 이번 달 예산을 짜 드려요. 공격적, 약간 공격적, 보통, 여유 중에서 강도를 고르면 돼요.</div>
+      <div class="coach-legend">예산을 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
+  }
+  const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: state.tx });
+  return hero(ui, p) + catCard(p) + recordCard(ui, p, ctx) + historyCard(ui, p, ctx) + buttons;
+}
+
+/** Save a set of budgets for every month, and note it as this month's plan. */
+async function saveBudgets(total, cats, patch = {}) {
+  const keep = new Set();
+  const old = new Map(state.budgets.map((b) => [b.categoryId || '', b]));
+  const put = async (k, amount) => {
+    keep.add(k);
+    await store.saveItem('budgets', { ...(old.get(k) || {}), categoryId: k || null, amount });
+  };
+  await put('', total);
+  for (const [c, v] of cats) if (v > 0) await put(c, v);
+  for (const [k, b] of old) if (!keep.has(k)) await store.deleteItem('budgets', b.id);
+  const p = periodOf(todayYmd(), state.settings.monthStartDay);
+  const cs = coachSettings();
+  await store.saveSettings({ coach: { ...cs, ...patch, plans: { ...(cs.plans || {}), [ymKey(p.year, p.month)]: { total, level: patch.level ?? cs.level ?? null } } } });
+}
+
+/** Called after the manual budget editor saves, so this month keeps a plan too. */
+export async function notePlan() {
+  const t = state.budgets.find((b) => !b.categoryId);
+  if (!t) return;
+  const p = periodOf(todayYmd(), state.settings.monthStartDay);
+  const cs = coachSettings();
+  await store.saveSettings({ coach: { ...cs, plans: { ...(cs.plans || {}), [ymKey(p.year, p.month)]: { total: t.amount, level: null } } } });
+}
+
+export function autoBudget(ui) {
+  const today = periodOf(todayYmd(), state.settings.monthStartDay);
+  const ctx = context({ year: today.year, month: today.month });
+  const { h } = ctx;
+  let level = coachSettings().level || 'firm';
+  const fixed = new Set(ctx.fixed);
+  sheet('예산 자동으로 짜기', (body, close) => {
+    const draw = () => {
+      if (h.months.length < 3) {
+        body.innerHTML = `<div class="form"><p class="note">예산을 짜려면 지난 3개월 이상의 지출 기록이 필요해요. 기록이 쌓이면 다시 눌러 주세요.</p></div>`;
+        return;
+      }
+      const s = suggest(h, level, fixed);
+      const first = h.months[0].replace('-', '.'), last = h.months.at(-1).replace('-', '.');
+      const seasonNote = h.seasonTotal >= 1.05 ? ` 작년 ${today.month}월에는 평소보다 많이 써서 조금 넉넉히 잡았어요.`
+        : h.seasonTotal <= 0.95 ? ` 작년 ${today.month}월에는 평소보다 적게 써서 조금 빠듯하게 잡았어요.` : '';
+      const row = (key, name, usual, amount, extra = '') => `<div class="li auto-row"><div class="l">${name}${extra}<div class="s">평소 ${won(usual)}</div></div>
+        <input inputmode="numeric" data-a="${esc(key)}" value="${Math.round(amount)}"></div>`;
+      body.innerHTML = `<div class="form">
+        <p class="note">${first}~${last} 지출의 가운데값을 평소 금액으로 봤어요.${seasonNote}</p>
+        <div class="seg levels">${LEVELS.map((l) => `<button class="${l.k === level ? 'on' : ''}" data-l="${l.k}">${l.label}</button>`).join('')}</div>
+        <p class="note">${esc(levelOf(level).desc)}. 고정비는 줄이지 않아요. 분류 옆 고정 표시를 누르면 고정비인지 바꿀 수 있어요.</p></div>
+        <div class="card">${s.rows.map((r) => {
+          const sn = r.season >= 1.1 ? '<span class="tag warn">작년 이맘때 많이 씀</span>' : r.season <= 0.9 ? '<span class="tag good">작년 이맘때 적게 씀</span>' : '';
+          return row(r.categoryId, `${esc(catName(r.categoryId))} <button class="tag fixbtn ${r.fixed ? 'on' : ''}" data-fx="${esc(r.categoryId)}">고정</button>${sn}`, r.usual, r.amount);
+        }).join('')}
+        ${row('__rest', '그 밖의 분류', s.restUsual, s.rest)}
+        <div class="li"><div class="l"><b>한 달 전체 예산</b><div class="s">평소 ${won(h.usualTotal)}</div></div><b class="num" data-total></b></div></div>
+        <div class="form"><button class="btn" data-save>이 예산으로 시작하기</button>
+        <p class="note">매달 같은 예산이 적용되고, 언제든 다시 짤 수 있어요.</p></div>`;
+      const sumUp = () => {
+        let t = 0;
+        for (const i of body.querySelectorAll('[data-a]')) t += Math.max(0, parseAmount(i.value) || 0);
+        body.querySelector('[data-total]').textContent = won(t);
+        return t;
+      };
+      sumUp();
+      body.querySelectorAll('[data-a]').forEach((i) => i.oninput = sumUp);
+      body.querySelectorAll('[data-l]').forEach((b) => b.onclick = () => { level = b.dataset.l; draw(); });
+      body.querySelectorAll('[data-fx]').forEach((b) => b.onclick = () => {
+        const c = b.dataset.fx;
+        if (fixed.has(c)) fixed.delete(c); else fixed.add(c);
+        draw();
+      });
+      body.querySelector('[data-save]').onclick = async () => {
+        const total = sumUp();
+        if (!(total > 0)) return toast('예산을 넣어 주세요');
+        const cats = [...body.querySelectorAll('[data-a]')].filter((i) => i.dataset.a !== '__rest').map((i) => [i.dataset.a, Math.max(0, parseAmount(i.value) || 0)]);
+        await saveBudgets(total, cats, { level, fixed: [...fixed] });
+        close(); toast(`${levelOf(level).label} 예산으로 시작해요`);
+        ui.rerender();
+      };
+    };
+    draw();
+  }, { full: true });
+}

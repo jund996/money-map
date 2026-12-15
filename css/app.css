@@ -212,3 +212,48 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .cols > .num { text-align: right; white-space: nowrap; }
 .grp-head.cols small { display: block; font-size: 10.5px; font-weight: 500; color: var(--sub); }
 [hidden] { display: none !important; }
+
+/* 예산 코치 */
+.coach-hero { padding: 10px 12px 10px; }
+.coach-top { display: flex; align-items: center; justify-content: space-between; }
+.coach-title { font-size: 13px; color: var(--sub); font-weight: 600; }
+.coach-msg { font-size: 15px; font-weight: 600; line-height: 1.4; margin: 6px 0 8px; }
+.coach-amt b { font-size: 20px; }
+.coach-amt span { color: var(--sub); font-size: 13px; }
+.coach-legend { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.coach-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.coach-grid.two { grid-template-columns: repeat(2, 1fr); }
+.coach-grid > div, .coach-stats > div { background: var(--bg); border-radius: 10px; padding: 6px 8px; }
+.coach-grid small, .coach-stats small { display: block; font-size: 10.5px; color: var(--sub); }
+.coach-grid b, .coach-stats b { font-size: 14px; }
+.coach-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px 10px 10px; }
+.coach-stats b.good { color: var(--accent); } .coach-stats b.bad { color: var(--expense); }
+.pill { font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.pill.warn, .tag.warn { background: #fff3dc; color: #b26b00; }
+.pill.bad, .tag.bad { background: #fde8e8; color: var(--expense); }
+.tag { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 6px; background: var(--line); color: var(--sub); margin-right: 4px; vertical-align: 1px; }
+.tag.good { background: var(--accent-soft); color: var(--accent); }
+.pbar { position: relative; height: 8px; background: var(--line); border-radius: 4px; margin-top: 6px; }
+.pbar > i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.pbar.warn > i { background: #f0a020; } .pbar.bad > i { background: var(--expense); }
+.pbar > u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); opacity: .55; border-radius: 1px; }
+.coach-cat { display: block; }
+.coach-cat .coach-row { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
+.coach-cat .s { margin-top: 4px !important; font-size: 11.5px !important; color: var(--sub) !important; }
+.hist { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 4px; height: 110px; }
+.hb { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
+.hb small { font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+.hb.cur small { color: var(--text); font-weight: 700; }
+.hb-col { position: relative; flex: 1; width: 100%; display: flex; align-items: flex-end; }
+.hb-col > i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--accent); opacity: .75; }
+.hb-col > i.bad { background: var(--expense); }
+.hb.cur .hb-col > i { opacity: 1; }
+.hb-col > u { position: absolute; left: -3px; right: -3px; height: 2px; background: var(--text); opacity: .45; }
+.levels button { font-size: 12px; padding: 6px 0; }
+.auto-row input { width: 110px; text-align: right; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.fixbtn { border: 0; cursor: pointer; }
+.fixbtn.on { background: var(--text); color: var(--card); }
+@media (prefers-color-scheme: dark) {
+  .pill.warn, .tag.warn { background: #3a2c10; color: #f5b041; }
+  .pill.bad, .tag.bad { background: #3a1a1b; color: var(--expense); }
+}
