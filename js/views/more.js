@@ -9,7 +9,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 
-export const APP_VERSION = '0.4.2';
+export const APP_VERSION = '0.4.3';
 
 export function render(ui) {
   const s = state.settings;

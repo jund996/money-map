@@ -137,7 +137,13 @@ export function coachView(ui) {
       <div class="coach-legend">예산을 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
   }
   const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: state.tx });
-  return hero(ui, p) + catCard(p) + recordCard(ui, p, ctx) + historyCard(ui, p, ctx) + buttons;
+  const now = periodOf(todayYmd(), ctx.sd);
+  const isNow = now.year === ui.year && now.month === ui.month;
+  const plans = coachSettings().plans || {};
+  const renew = isNow && Object.keys(plans).length && !plans[ymKey(ui.year, ui.month)]
+    ? `<div class="card coach-renew"><div class="coach-msg">${ui.month}월이 시작됐어요. ${ui.month}월에 맞춰 예산을 새로 짜 볼까요?</div>
+      <button class="btn" data-act="autoBudget">${ui.month}월 예산 짜기</button></div>` : '';
+  return renew + hero(ui, p) + catCard(p) + recordCard(ui, p, ctx) + historyCard(ui, p, ctx) + buttons;
 }
 
 /** Save a set of budgets for every month, and note it as this month's plan. */
@@ -178,23 +184,33 @@ export function autoBudget(ui) {
         return;
       }
       const s = suggest(h, level, fixed);
-      const first = h.months[0].replace('-', '.'), last = h.months.at(-1).replace('-', '.');
-      const seasonNote = h.seasonTotal >= 1.05 ? ` 작년 ${today.month}월에는 평소보다 많이 써서 조금 넉넉히 잡았어요.`
-        : h.seasonTotal <= 0.95 ? ` 작년 ${today.month}월에는 평소보다 적게 써서 조금 빠듯하게 잡았어요.` : '';
-      const row = (key, name, usual, amount, extra = '') => `<div class="li auto-row"><div class="l">${name}${extra}<div class="s">평소 ${won(usual)}</div></div>
+      const M = today.month;
+      const ts = h.totalDetail.season;
+      const seasonWord = !h.years.length ? '' : ts >= 1.05 ? ` ${M}월은 평소보다 ${Math.round((ts - 1) * 100)}% 더 쓰는 달이에요.`
+        : ts <= 0.95 ? ` ${M}월은 평소보다 ${Math.round((1 - ts) * 100)}% 덜 쓰는 달이에요.` : ` ${M}월은 평소와 비슷하게 쓰는 달이에요.`;
+      const basisNote = h.years.length
+        ? `최근 1년 월평균에 ${h.years.length > 1 ? '작년과 재작년' : '작년'} ${M}월에 얼마나 더 쓰거나 덜 썼는지를 반영했어요.${seasonWord} 고정비는 최근 6개월 금액으로 잡아요.`
+        : `작년 ${M}월 기록이 없어서 최근 1년 월평균으로 잡았어요. 고정비는 최근 6개월 금액으로 잡아요.`;
+      const times = (x) => `${x >= 10 ? Math.round(x) : x.toFixed(1)}배`;
+      const baseLine = (r) => {
+        if (r.fixed) return `최근 6개월 ${won(r.usual)}`;
+        const d = r.detail;
+        if (!d || !h.years.length) return `월평균 ${won(r.usual)}`;
+        const tag = d.season >= 1.2 ? `<span class="tag warn">${M}월엔 평소의 ${times(d.season)}</span>` : d.season <= 0.8 ? `<span class="tag good">${M}월엔 평소의 ${times(d.season)}</span>` : '';
+        return `월평균 ${won(d.level)} · 작년 ${M}월 ${won(d.years[0] || 0)} ${tag}`;
+      };
+      const row = (key, name, sub, amount) => `<div class="li auto-row"><div class="l">${name}<div class="s">${sub}</div></div>
         <input inputmode="numeric" data-a="${esc(key)}" value="${Math.round(amount)}"></div>`;
       body.innerHTML = `<div class="form">
-        <p class="note">지난 1년(${first}~${last}) 지출의 가운데값을 평소 금액으로 봤어요.${seasonNote}</p>
+        <p class="note">${basisNote}</p>
         <div class="seg levels">${LEVELS.map((l) => `<button class="${l.k === level ? 'on' : ''}" data-l="${l.k}">${l.label}</button>`).join('')}</div>
         <p class="note">${esc(levelOf(level).desc)}. 고정비는 줄이지 않아요. 분류 옆 고정 표시를 누르면 고정비인지 바꿀 수 있어요.</p></div>
-        <div class="card">${s.rows.map((r) => {
-          const sn = r.season >= 1.1 ? '<span class="tag warn">작년 이맘때 많이 씀</span>' : r.season <= 0.9 ? '<span class="tag good">작년 이맘때 적게 씀</span>' : '';
-          return row(r.categoryId, `${esc(catName(r.categoryId))} <button class="tag fixbtn ${r.fixed ? 'on' : ''}" data-fx="${esc(r.categoryId)}">고정</button>${sn}`, r.usual, r.amount);
-        }).join('')}
-        ${row('__rest', '그 밖의 분류', s.restUsual, s.rest)}
-        <div class="li"><div class="l"><b>한 달 전체 예산</b><div class="s">평소 ${won(h.usualTotal)}</div></div><b class="num" data-total></b></div></div>
+        <div class="card">${s.rows.map((r) => row(r.categoryId,
+          `${esc(catName(r.categoryId))} <button class="tag fixbtn ${r.fixed ? 'on' : ''}" data-fx="${esc(r.categoryId)}">고정</button>`, baseLine(r), r.amount)).join('')}
+        ${row('__rest', '그 밖의 분류', `예상 ${won(s.restUsual)}`, s.rest)}
+        <div class="li"><div class="l"><b>${today.month}월 전체 예산</b><div class="s">예상 지출 ${won(s.monthBase)}</div></div><b class="num" data-total></b></div></div>
         <div class="form"><button class="btn" data-save>이 예산으로 시작하기</button>
-        <p class="note">매달 같은 예산이 적용되고, 언제든 다시 짤 수 있어요.</p></div>`;
+        <p class="note">달마다 지출이 달라서, 새 달이 시작되면 그 달 기준으로 다시 짜도록 알려 드려요.</p></div>`;
       const sumUp = () => {
         let t = 0;
         for (const i of body.querySelectorAll('[data-a]')) t += Math.max(0, parseAmount(i.value) || 0);

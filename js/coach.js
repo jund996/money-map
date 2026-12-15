@@ -45,64 +45,100 @@ const catAmt = (mx, k, c) => mx.get(k)?.cats.get(c) || 0;
 const totAmt = (mx, k) => mx.get(k)?.total || 0;
 
 /**
- * Typical spending before (year, month): median of the last 12 months per category and in total,
- * which categories look fixed (paid nearly every month at about the same amount),
- * and how this calendar month compared with its own surroundings a year ago.
+ * Expected spending for (year, month), built from three things:
+ * 1. the recent level: the average month over the last 12 months, with one-off spikes capped
+ *    at 3x the median month, so a single big purchase doesn't lift everything;
+ * 2. the season: how this calendar month compared with its own year, a year ago and two years ago
+ *    (last year counts twice as much), so a December is read against past Decembers. The ratio is
+ *    kept between 0.5x and 2x, and a one-off in that month counts as at most 3x a usual month;
+ * 3. trust: the season is applied at 80% with two years of history and 60% with one, leaning the rest
+ *    on the recent level.
+ * Fixed costs (paid nearly every month at about the same amount in the last 6 months) use their
+ * recent median instead, since contracts change.
  */
 export function history(mx, year, month) {
-  // Usual amounts come from the last 12 months; fixed costs are judged on the last 6, so recent changes count.
   const last12 = monthsBefore(year, month, 12).filter((k) => mx.has(k));
   const last6 = monthsBefore(year, month, 6).filter((k) => mx.has(k));
+  // Each past year: the same month and the 12 months that end with it.
+  const years = [1, 2].map((d) => {
+    const k = ymKey(year - d, month);
+    const win = [...monthsBefore(year - d, month, 11), k].filter((x) => mx.has(x));
+    return mx.has(k) && win.length >= 6 ? { k, win, weight: d === 1 ? 2 : 1 } : null;
+  }).filter(Boolean);
+  const trust = years.length >= 2 ? 0.8 : years.length ? 0.6 : 0;
+
+  const levelOver = (keys, get) => {
+    if (!keys.length) return 0;
+    const vals = keys.map(get);
+    const med = median(vals);
+    const capped = med > 0 ? vals.map((v) => Math.min(v, med * 3)) : vals;
+    return capped.reduce((a, b) => a + b, 0) / keys.length;
+  };
+  const estimate = (get) => {
+    const level = levelOver(last12, get);
+    let num = 0, den = 0;
+    for (const y of years) {
+      const wv = y.win.map(get);
+      const base = levelOver(y.win, get);
+      if (base <= 0) continue;
+      const wm = median(wv);
+      const v = wm > 0 ? Math.min(get(y.k), wm * 3) : get(y.k); // a one-off in that month counts as at most 3x
+      num += Math.min(2, Math.max(0.5, v / base)) * y.weight; den += y.weight;
+    }
+    const season = den ? num / den : 1;
+    const value = den ? level * (1 - trust) + level * season * trust : level;
+    return { level, season, value, years: years.map((y) => get(y.k)) };
+  };
+
   const cats = new Set();
-  for (const k of last12) for (const c of mx.get(k).cats.keys()) cats.add(c);
-  const usual = new Map();
+  for (const k of [...last12, ...years.map((y) => y.k)]) for (const c of mx.get(k).cats.keys()) cats.add(c);
+  const usual = new Map(), recent = new Map(), detail = new Map();
   const autoFixed = new Set();
   for (const c of cats) {
-    usual.set(c, median(last12.map((k) => catAmt(mx, k, c))));
-    const vals = last6.map((k) => catAmt(mx, k, c));
-    const med = median(vals);
-    const paid = vals.filter((v) => v > 0);
+    const get = (k) => catAmt(mx, k, c);
+    const e = estimate(get);
+    usual.set(c, e.value);
+    detail.set(c, e);
+    const r = last6.map(get);
+    const med = median(r);
+    recent.set(c, med);
+    const paid = r.filter((v) => v > 0);
     if (last6.length >= 4 && paid.length >= last6.length - 1 && med > 0
       && (Math.max(...paid) - Math.min(...paid)) / med <= 0.3) autoFixed.add(c);
   }
-  // Seasonality: the same month last year against the 6 months before it.
-  const ly = ymKey(year - 1, month);
-  const lyBefore = monthsBefore(year - 1, month, 6).filter((k) => mx.has(k));
-  const season = (get) => {
-    if (!mx.has(ly) || lyBefore.length < 4) return 1;
-    const base = median(lyBefore.map(get));
-    const v = get(ly);
-    if (base <= 0 || v <= 0) return 1;
-    const raw = Math.min(1.5, Math.max(0.8, v / base));
-    return 1 + (raw - 1) * 0.5; // only lean halfway toward last year
-  };
-  const seasonCat = new Map([...cats].map((c) => [c, season((k) => catAmt(mx, k, c))]));
-  const seasonTotal = season((k) => totAmt(mx, k));
-  return { months: last12, usual, usualTotal: median(last12.map((k) => totAmt(mx, k))), autoFixed, seasonCat, seasonTotal };
+  // The month as a whole is the sum of its categories, so one category's spike can't swing everything.
+  let value = 0, level = 0;
+  for (const e of detail.values()) { value += e.value; level += e.level; }
+  return { months: last12, years: years.map((y) => y.k), usual, recent, detail, autoFixed,
+    usualTotal: value, totalDetail: { value, level, season: level > 0 ? value / level : 1 } };
 }
+
+/** The amount a category is planned from: its recent amount if fixed, otherwise its usual one. */
+export const baseOf = (h, c, fixed) => (fixed.has(c) ? h.recent.get(c) || 0 : h.usual.get(c) || 0);
 
 const roundBudget = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 
 /** Suggested budgets for a level. Big categories get their own line; the rest share one line. */
 export function suggest(h, level, fixed) {
   const cut = levelOf(level).cut;
-  const ranked = [...h.usual].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const ranked = [...h.usual.keys()].map((c) => [c, baseOf(h, c, fixed)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const sumAll = ranked.reduce((s, [, v]) => s + v, 0);
+  // The whole month: the usual total, with fixed costs swapped for their recent amounts.
+  let monthBase = h.usualTotal;
+  for (const c of fixed) monthBase += (h.recent.get(c) || 0) - (h.usual.get(c) || 0);
+  monthBase = Math.max(0, monthBase);
   const rows = [];
   let covered = 0;
   for (const [c, v] of ranked) {
     const isFixed = fixed.has(c);
     if (!isFixed && (rows.length >= 12 || covered >= sumAll * 0.9 || v < 30000)) continue;
     covered += v;
-    const s = h.seasonCat.get(c) || 1;
-    const base = v * s;
-    rows.push({ categoryId: c, usual: v, season: s, fixed: isFixed, amount: roundBudget(isFixed ? base : base * (1 - cut)) });
+    rows.push({ categoryId: c, usual: v, fixed: isFixed, detail: h.detail.get(c), amount: roundBudget(isFixed ? v : v * (1 - cut)) });
   }
-  const rowsUsual = rows.reduce((s, r) => s + r.usual, 0);
-  const restUsual = Math.max(0, h.usualTotal - rowsUsual);
-  const rest = roundBudget(restUsual * h.seasonTotal * (1 - cut));
+  const restUsual = Math.max(0, monthBase - rows.reduce((s, r) => s + r.usual, 0));
+  const rest = roundBudget(restUsual * (1 - cut));
   const total = roundBudget(rows.reduce((s, r) => s + r.amount, 0) + rest);
-  return { rows, restUsual, rest, total };
+  return { rows, restUsual, rest, total, monthBase };
 }
 
 /**
@@ -151,7 +187,7 @@ export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }
   let fixedSpent = 0, fixedLimit = 0, fixedUsual = 0;
   for (const c of fixed) {
     const s = spentCat(c);
-    const lim = budgets.find((b) => b.categoryId === c)?.amount ?? (h.usual.get(c) || 0);
+    const lim = budgets.find((b) => b.categoryId === c)?.amount ?? (h.recent.get(c) || 0);
     fixedSpent += s; fixedLimit += Math.max(lim, s); fixedUsual += h.usual.get(c) || 0;
   }
   const flexSpent = spentTotal - fixedSpent;

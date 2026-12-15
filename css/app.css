@@ -257,3 +257,5 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
   .pill.warn, .tag.warn { background: #3a2c10; color: #f5b041; }
   .pill.bad, .tag.bad { background: #3a1a1b; color: var(--expense); }
 }
+.coach-renew { padding: 8px 12px; border: 1px solid var(--accent); }
+.coach-renew .coach-msg { margin: 2px 0 4px; font-size: 14px; }

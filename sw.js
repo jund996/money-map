@@ -1,5 +1,5 @@
 // Offline support: keep the app's own files in a versioned cache. Data lives in IndexedDB, not here.
-const VERSION = 'v0.4.2';
+const VERSION = 'v0.4.3';
 const CACHE = 'gagyebu-' + VERSION;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
