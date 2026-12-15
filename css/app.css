@@ -206,3 +206,9 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .asset-group .grp-head + .li { border-top: 0; }
 .asset-group .li:nth-child(odd) { background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
 .li.dim .l { color: var(--muted); }
+
+/* Card group on the 자산 tab: name, 결제예정금액, 미결제금액 */
+.cols { display: grid; grid-template-columns: 1fr 88px 96px; gap: 6px; align-items: center; }
+.cols > .num { text-align: right; white-space: nowrap; }
+.grp-head.cols small { display: block; font-size: 10.5px; font-weight: 500; color: var(--sub); }
+[hidden] { display: none !important; }

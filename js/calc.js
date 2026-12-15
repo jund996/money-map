@@ -104,3 +104,36 @@ export function searchTx(tx, q, { type, from, to } = {}, names = {}) {
     return hay.includes(k);
   });
 }
+
+/**
+ * Card bill for a card asset (one with card.payDay), as of `today` (YYYY-MM-DD).
+ * closeDay (정산일) is the last day of use that goes on a bill; empty means the month's last day.
+ * The bill closed on the latest 정산일 before today is paid on the first 결제일 after it.
+ *   unpaid: everything owed on the card now (미결제금액).
+ *   due:    the part of that already on a closed bill and not paid back since (결제예정금액).
+ */
+export function cardBill(asset, tx, today) {
+  const c = asset.card;
+  if (!c || !c.payDay) return null;
+  const dayIn = (y, m, d) => Math.min(d, new Date(y, m, 0).getDate());
+  const ymdOf = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(dayIn(y, m, d)).padStart(2, '0')}`;
+  let [y, m] = today.split('-').map(Number);
+  const close = c.closeDay || 31;
+  let lastClose = ymdOf(y, m, close);
+  if (lastClose >= today) { m -= 1; if (m < 1) { m = 12; y -= 1; } lastClose = ymdOf(y, m, close); }
+  let [py, pm] = lastClose.split('-').map(Number);
+  let dueDate = ymdOf(py, pm, c.payDay);
+  if (dueDate <= lastClose) { pm += 1; if (pm > 12) { pm = 1; py += 1; } dueDate = ymdOf(py, pm, c.payDay); }
+  let bal = 0, atClose = 0, paidAfter = 0;
+  for (const e of tx) {
+    for (const [id, d] of effects(e)) {
+      if (id !== asset.id) continue;
+      bal += d;
+      if (e.date <= lastClose) atClose += d;
+      else if (d > 0) paidAfter += d;
+    }
+  }
+  const unpaid = Math.max(0, -bal);
+  const due = Math.max(0, Math.min(Math.max(0, -atClose) - paidAfter, unpaid));
+  return { due, unpaid, dueDate, lastClose };
+}

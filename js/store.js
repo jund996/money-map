@@ -38,6 +38,10 @@ export function derived() {
   return cache;
 }
 
+/** A card group: marked as one in the old app's backup, or named with 카드. Its assets are cards. */
+export const isCardGroup = (g) => !!g && (g.kind === 'card' || /카드/.test(g.name || ''));
+export const isCardAsset = (a) => !!a && isCardGroup(derived().groupById.get(a.groupId));
+
 export const assetName = (id) => derived().assetById.get(id)?.name ?? (id ? '알 수 없는 자산' : '');
 export const catName = (id) => derived().catById.get(id)?.name ?? '미분류';
 

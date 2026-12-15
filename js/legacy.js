@@ -44,8 +44,9 @@ export function isLegacyBackup(db) {
 export function convertLegacy(db) {
   if (!isLegacyBackup(db)) throw new Error('가계부 백업 파일 형식이 아니에요.');
 
-  const groups = rows(db, 'select ZUID, ZASSETGROUPNAME, ZORDER from ZASSETGROUP where ifnull(ZISDEL,0)<>1')
-    .map((g) => ({ id: 'g-' + g.ZUID, name: g.ZASSETGROUPNAME || '기타', order: g.ZORDER ?? 0 }));
+  // ZASSETGROUP.ZSTATUS 2 marks a card group.
+  const groups = rows(db, 'select ZUID, ZASSETGROUPNAME, ZORDER, ZSTATUS from ZASSETGROUP where ifnull(ZISDEL,0)<>1')
+    .map((g) => ({ id: 'g-' + g.ZUID, name: g.ZASSETGROUPNAME || '기타', order: g.ZORDER ?? 0, ...(Number(g.ZSTATUS) === 2 ? { kind: 'card' } : {}) }));
   const groupIds = new Set(groups.map((g) => g.id));
 
   const statusOf = { 0: 'active', 3: 'hidden', 1: 'archived' };
