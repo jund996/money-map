@@ -22,12 +22,13 @@ export function nowTime() {
 export function defaultAssetId() {
   const ok = (id) => { const a = derived().assetById.get(id); return a && a.status !== 'archived'; };
   if (ok(state.settings.lastAssetId)) return state.settings.lastAssetId;
-  return sortedAssets()[0]?.id || null;
+  return sortedAssets().find((a) => a.status !== 'hidden')?.id || null;
 }
 
 export function assetOptions(selected, { allowEmpty = false, emptyLabel = '선택' } = {}) {
   const { groupById, assetById } = derived();
-  const list = sortedAssets();
+  // Hidden assets stay out of the list unless the entry already uses one.
+  const list = sortedAssets().filter((a) => a.status !== 'hidden' || a.id === selected);
   const cur = assetById.get(selected);
   if (cur && cur.status === 'archived') list.push(cur);
   let html = allowEmpty || !selected ? `<option value="">${esc(emptyLabel)}</option>` : '';
@@ -68,7 +69,8 @@ function gridPicker(title, { sections, selected, onPick, onEdit, onAdd, onClose 
 function pickCategory(type, selected, onPick, onClose) {
   gridPicker('분류', {
     selected, onPick, onClose,
-    sections: () => [{ items: sortedCategories(type), add: true }],
+    // Hidden categories stay out of the grid unless the entry already uses one.
+    sections: () => [{ items: sortedCategories(type).filter((c) => !c.hidden || c.id === selected), add: true }],
     onAdd: async () => {
       const name = prompt('새 분류 이름');
       if (!name || !name.trim()) return false;
@@ -86,7 +88,7 @@ function pickAsset(selected, onPick, onClose) {
     selected, onPick, onClose,
     sections: () => {
       const out = [];
-      for (const a of sortedAssets()) {
+      for (const a of sortedAssets().filter((x) => x.status !== 'hidden' || x.id === selected)) {
         const g = groupById.get(a.groupId)?.name || '기타';
         if (!out.length || out[out.length - 1].title !== g) out.push({ title: g, items: [] });
         out[out.length - 1].items.push(a);

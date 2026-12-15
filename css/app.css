@@ -205,3 +205,4 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .asset-group .grp-head { background: var(--accent-soft); color: var(--text); font-size: 13px; font-weight: 700; padding: 7px 10px; border-bottom: 1px solid var(--line); }
 .asset-group .grp-head + .li { border-top: 0; }
 .asset-group .li:nth-child(odd) { background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
+.li.dim .l { color: var(--muted); }

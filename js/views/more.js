@@ -9,7 +9,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 
-export const APP_VERSION = '0.2.9';
+export const APP_VERSION = '0.3.0';
 
 export function render(ui) {
   const s = state.settings;
@@ -203,10 +203,11 @@ export function categories(startType = 'expense', onClose) {
       const count = new Map();
       for (const e of state.tx) if (e.categoryId) count.set(e.categoryId, (count.get(e.categoryId) || 0) + 1);
       body.innerHTML = `<div class="form"><div class="seg"><button class="${type === 'expense' ? 'on' : ''}" data-t="expense">지출</button><button class="${type === 'income' ? 'on' : ''}" data-t="income">수입</button></div></div>
-        <div class="card">${cats.map((c, i) => `<div class="li"><div class="l" data-rename="${esc(c.id)}">${esc(c.name)}<div class="s">${(count.get(c.id) || 0).toLocaleString()}건</div></div>
+        <div class="card">${cats.map((c, i) => `<div class="li${c.hidden ? ' dim' : ''}"><div class="l" data-rename="${esc(c.id)}">${esc(c.name)}<div class="s">${c.hidden ? '숨김 · ' : ''}${(count.get(c.id) || 0).toLocaleString()}건</div></div>
           <button class="mini-btn" data-up="${i}" ${i === 0 ? 'disabled' : ''}>위로</button>
-          <button class="mini-btn" data-rm="${esc(c.id)}">지우기</button></div>`).join('')}</div>
-        <div class="form"><button class="btn ghost" data-add>분류 추가</button><p class="note">이름을 누르면 바꿀 수 있어요. 지운 분류의 내역은 "미분류"로 옮겨져요.</p></div>`;
+          <button class="mini-btn${c.hidden ? ' on' : ''}" data-hide="${esc(c.id)}">${c.hidden ? '보이기' : '숨기기'}</button>
+          ${c.hidden ? `<button class="mini-btn" data-rm="${esc(c.id)}">지우기</button>` : ''}</div>`).join('')}</div>
+        <div class="form"><button class="btn ghost" data-add>분류 추가</button><p class="note">숨긴 분류는 내역을 넣을 때 분류 목록에 나오지 않아요. 지난 내역과 통계는 그대로예요. 숨긴 분류에만 지우기 버튼이 생기고, 지운 분류의 내역은 "미분류"로 옮겨져요. 이름을 누르면 바꿀 수 있어요.</p></div>`;
       body.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { type = b.dataset.t; draw(); });
       body.querySelectorAll('[data-up]').forEach((b) => b.onclick = async () => {
         const i = Number(b.dataset.up);
@@ -218,6 +219,12 @@ export function categories(startType = 'expense', onClose) {
         const c = derived().catById.get(b.dataset.rename);
         const name = prompt('분류 이름', c.name);
         if (name && name.trim()) { await store.saveItem('categories', { ...c, name: name.trim() }); draw(); }
+      });
+      body.querySelectorAll('[data-hide]').forEach((b) => b.onclick = async () => {
+        const c = derived().catById.get(b.dataset.hide);
+        const out = { ...c, hidden: !c.hidden };
+        if (!out.hidden) delete out.hidden;
+        await store.saveItem('categories', out); draw();
       });
       body.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => {
         const c = derived().catById.get(b.dataset.rm);
@@ -306,7 +313,7 @@ function editRecurring(r, done) {
           <div class="field"><label>매달</label><select data-f="day">${Array.from({ length: 31 }, (_, i) => i + 1).map((d) => `<option value="${d}" ${d === Number(x.day) ? 'selected' : ''}>${d}일${d >= 29 ? ' (없는 달은 말일)' : ''}</option>`).join('')}</select></div>
           <div class="field"><label>${x.type === 'transfer' ? '보내는 자산' : '자산'}</label><select data-f="assetId">${assetOptions(x.assetId)}</select></div>
           ${x.type === 'transfer' ? `<div class="field"><label>받는 자산</label><select data-f="toAssetId">${assetOptions(x.toAssetId, { allowEmpty: true })}</select></div>`
-            : `<div class="field"><label>분류</label><select data-f="categoryId"><option value="">미분류</option>${cats.map((c) => `<option value="${esc(c.id)}" ${c.id === x.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>`}
+            : `<div class="field"><label>분류</label><select data-f="categoryId"><option value="">미분류</option>${cats.filter((c) => !c.hidden || c.id === x.categoryId).map((c) => `<option value="${esc(c.id)}" ${c.id === x.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>`}
           <div class="field"><label>내용</label><input data-f="content" value="${esc(x.content || '')}"></div>
           <div class="field"><label>시작일</label><input type="date" data-f="startDate" value="${esc(x.startDate)}"></div>
           <div class="field"><label>종료일</label><input type="date" data-f="endDate" value="${esc(x.endDate || '')}"></div>
