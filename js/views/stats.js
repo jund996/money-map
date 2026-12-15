@@ -6,7 +6,7 @@ import { inRange, totals, categoryBreakdown, byDay, normKey } from '../calc.js';
 import { esc, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, donut, PALETTE, dayGroupHtml } from './common.js';
 import { icon } from '../ui.js';
-import { coachView, autoBudget, notePlan, editCat, editTotal, addCat } from './coach.js';
+import { coachView, autoBudget, editPlan, editCat, editTotal, addCat } from './coach.js';
 
 const VIEWS = [['stats', '통계'], ['budget', '예산 코치'], ['content', '내용']];
 const UNITS = [['week', '주별'], ['month', '월별'], ['year', '연별'], ['range', '기간']];
@@ -202,31 +202,6 @@ function pickRange(ui) {
   });
 }
 
-function editBudget() {
-  sheet('예산 정하기', (body, close) => {
-    const cur = new Map(state.budgets.map((b) => [b.categoryId || '', b]));
-    const all = sortedCategories('expense').filter((c) => !c.hidden || cur.has(c.id));
-    const field = (c) => `<div class="field"><label style="font-size:13px">${esc(c.name)}</label><input inputmode="numeric" data-b="${esc(c.id)}" value="${cur.get(c.id) ? Math.round(cur.get(c.id).amount) : ''}" placeholder="0"></div>`;
-    const withB = all.filter((c) => cur.has(c.id)), without = all.filter((c) => !cur.has(c.id));
-    body.innerHTML = `<div class="form"><p class="note">비워 두면 그 분류는 예산이 없어요.</p>
-      <div class="fields"><div class="field"><label>전체</label><input inputmode="numeric" data-b="" value="${cur.get('') ? Math.round(cur.get('').amount) : ''}" placeholder="0"></div></div>
-      ${withB.length ? `<div class="grid-title">예산이 있는 분류</div><div class="fields">${withB.map(field).join('')}</div>` : ''}
-      <div class="grid-title">예산이 없는 분류</div><div class="fields">${without.map(field).join('')}</div>
-      <button class="btn" data-save>저장</button></div>`;
-    body.querySelector('[data-save]').onclick = async () => {
-      for (const inp of body.querySelectorAll('[data-b]')) {
-        const k = inp.dataset.b;
-        const v = parseAmount(inp.value);
-        const old = cur.get(k);
-        if (Number.isFinite(v) && v > 0) await store.saveItem('budgets', { ...(old || {}), categoryId: k || null, amount: v });
-        else if (old) await store.deleteItem('budgets', old.id);
-      }
-      await notePlan();
-      close(); toast('예산을 저장했어요');
-    };
-  }, { full: true });
-}
-
 function shift(ui, d) {
   const r = statsRange(ui);
   if (r.unit === 'week') {
@@ -258,7 +233,7 @@ const actions = {
   snext: (t, ui) => shift(ui, 1),
   pickRange: (t, ui) => pickRange(ui),
   noop: () => {},
-  editBudget: () => editBudget(),
+  editBudget: (t, ui) => editPlan(ui),
   autoBudget: (t, ui) => autoBudget(ui),
   editCat: (t, ui) => editCat(ui, t.dataset.c),
   editTotal: (t, ui) => editTotal(ui),

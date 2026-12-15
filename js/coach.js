@@ -116,7 +116,7 @@ export function history(mx, year, month) {
 /** The amount a category is planned from: its recent amount if fixed, otherwise its usual one. */
 export const baseOf = (h, c, fixed) => (fixed.has(c) ? h.recent.get(c) || 0 : h.usual.get(c) || 0);
 
-const roundBudget = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
+export const roundBudget = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 
 /** Suggested budgets for a level. Big categories get their own line; the rest share one line. */
 export function suggest(h, level, fixed) {

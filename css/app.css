@@ -264,3 +264,4 @@ button.coach-amt { display: flex; align-items: baseline; gap: 2px; width: 100%; 
 .coach-cat { cursor: pointer; }
 .h3-note { font-weight: 400; color: var(--muted); font-size: 11px; margin-left: 4px; }
 .add-row { width: 100%; justify-content: center; color: var(--accent); font-weight: 600; font-size: 13px; }
+.auto-row .rm { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 4px 2px 4px 8px; cursor: pointer; }
