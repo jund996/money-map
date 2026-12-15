@@ -52,6 +52,7 @@ const P = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 export const icon = {
   book: P('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>'),
   chart: P('<circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 4"/>'),
+  target: P('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".9" fill="currentColor"/>'),
   wallet: P('<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12h2"/><path d="M6 6V5a2 2 0 0 1 2-2h9"/>'),
   more: P('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'),
   left: P('<path d="M15 5l-7 7 7 7"/>'),

@@ -1,4 +1,4 @@
-// 통계 tab: share by category, budgets, totals by description.
+// 통계 tab: share by category and totals by description.
 import * as store from '../store.js';
 import { state, catName, sortedCategories } from '../store.js';
 import { periodRange, periodOf, shiftMonth, won, todayYmd, parseYmd, parseAmount, addDays } from '../util.js';
@@ -6,9 +6,8 @@ import { inRange, totals, categoryBreakdown, byDay, normKey } from '../calc.js';
 import { esc, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, donut, PALETTE, dayGroupHtml } from './common.js';
 import { icon } from '../ui.js';
-import { coachView, autoBudget, editPlan, editCat, editTotal, addCat } from './coach.js';
 
-const VIEWS = [['stats', '통계'], ['budget', '예산 코치'], ['content', '내용']];
+const VIEWS = [['stats', '통계'], ['content', '내용']];
 const UNITS = [['week', '주별'], ['month', '월별'], ['year', '연별'], ['range', '기간']];
 
 /** Monday of the week that holds date s. */
@@ -28,7 +27,7 @@ const ymdDots = (s) => `${s.slice(0, 4)}.${md(s)}`;
 /** Date range the 통계 and 내용 views cover for the chosen unit. */
 export function statsRange(ui) {
   const sd = state.settings.monthStartDay;
-  const unit = ui.statsView === 'budget' ? 'month' : ui.statsPeriod || 'month';
+  const unit = ui.statsPeriod || 'month';
   if (unit === 'week') {
     if (!ui.statsWeek) {
       const mr = periodRange(ui.year, ui.month, sd);
@@ -67,11 +66,10 @@ export function render(ui) {
   const range = statsRange(ui);
   const list = inRange(state.tx, range.start, range.end);
   let body;
-  if (ui.statsView === 'budget') body = budget(ui);
-  else if (ui.statsView === 'content') body = content(ui, list);
+  if (ui.statsView === 'content') body = content(ui, list);
   else body = stats(ui, list, range);
   const unitLabel = UNITS.find(([k]) => k === range.unit)[1];
-  const unitBtn = ui.statsView === 'budget' ? '' : `<button class="dd" data-act="unitMenu" aria-label="기간 단위">${unitLabel}<span class="caret">${icon.down}</span></button>`;
+  const unitBtn = `<button class="dd" data-act="unitMenu" aria-label="기간 단위">${unitLabel}<span class="caret">${icon.down}</span></button>`;
   const html = `<header class="topbar">
       <div class="topbar-row"><div class="seg" style="flex:1;margin:0">${VIEWS.map(([k, l]) => `<button class="${ui.statsView === k ? 'on' : ''}" data-act="sview" data-v="${k}">${l}</button>`).join('')}</div>${unitBtn}</div>
       ${navHtml(ui, range)}
@@ -108,9 +106,6 @@ function stats(ui, list, range) {
     ${sumRow}${rows || '<div class="empty">이 기간에는 내역이 없어요.</div>'}</div>`;
 }
 
-function budget(ui) {
-  return coachView(ui);
-}
 
 function content(ui, list) {
   const m = new Map();
@@ -233,10 +228,4 @@ const actions = {
   snext: (t, ui) => shift(ui, 1),
   pickRange: (t, ui) => pickRange(ui),
   noop: () => {},
-  editBudget: (t, ui) => editPlan(ui),
-  autoBudget: (t, ui) => autoBudget(ui),
-  autoBudgetNext: (t, ui) => { const n = periodOf(todayYmd(), state.settings.monthStartDay); autoBudget(ui, shiftMonth(n.year, n.month, 1)); },
-  editCat: (t, ui) => editCat(ui, t.dataset.c),
-  editTotal: (t, ui) => editTotal(ui),
-  addCat: (t, ui) => addCat(ui),
 };

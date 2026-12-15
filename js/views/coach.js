@@ -3,7 +3,7 @@ import * as store from '../store.js';
 import { state, catName, sortedCategories } from '../store.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
-import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget } from '../coach.js';
+import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget, checkup } from '../coach.js';
 
 const TONE = { calm: 'good', track: 'good', ok: 'good', warn: 'warn', risk: 'bad', over: 'bad' };
 const LABEL = { calm: '여유', track: '순항', ok: '달성', warn: '주의', risk: '위험', over: '초과' };
@@ -431,3 +431,87 @@ export function editPlan(ui, opts = {}) {
 export const editCat = (ui, categoryId) => editPlan(ui, { focus: categoryId });
 export const editTotal = (ui) => editPlan(ui, { focus: 'rest' });
 export const addCat = (ui) => editPlan(ui, { pick: true });
+
+// ---- 점검: what is off this month and where to cut back ----
+
+/** '이에요' after a final consonant, '예요' after a vowel. */
+const iyeyo = (w) => {
+  const ch = (w || '').trim().slice(-1).charCodeAt(0);
+  if (ch >= 0xac00 && ch <= 0xd7a3) return (ch - 0xac00) % 28 ? '이에요' : '예요';
+  return '이에요';
+};
+const md = (ymd) => `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}`;
+
+export function checkView(ui) {
+  const ctx = context(ui);
+  const M = ui.month;
+  const bf = budgetsFor(ui.year, ui.month);
+  const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets: bf.list, fixed: ctx.fixed, tx: state.tx });
+  const card = (msg) => `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">${M}월 점검</span></div><div class="coach-msg">${msg}</div></div>`;
+  if (!p.current && !p.past) return card('아직 시작 전인 달이에요. 달이 시작되면 쓰는 대로 점검해 드려요.');
+  if (ctx.h.months.length < 3) return card('점검하려면 지난 3개월 이상의 지출 기록이 필요해요.');
+  const c = checkup({ mx: ctx.mx, h: ctx.h, p, year: ui.year, month: ui.month, tx: state.tx, fixed: ctx.fixed, startDay: ctx.sd, today: todayYmd() });
+  const now = p.current;
+  const shown = c.problems.slice(0, 5);
+  const base = p.total ? p.total.limit : c.usualTotal;
+  const gap = c.forecastTotal - base;
+  const against = p.total ? '예산' : '평소';
+  let head = gap > 0
+    ? `${M}월은 ${now ? '이 속도면 ' : ''}${against}보다 ${man(gap)} 더 ${now ? '쓰게 돼요' : '썼어요'}.`
+    : `${M}월은 ${against}보다 ${man(-gap)} 덜 ${now ? '쓸 것 같아요' : '썼어요'}.`;
+  if (gap > 0 && c.problems[0]) { const n = catName(c.problems[0].row.categoryId); head += ` 가장 큰 원인은 ${n}${iyeyo(n)}.`; }
+  const tone = gap > base * 0.1 ? 'bad' : gap > 0 ? 'warn' : 'good';
+  const hero = `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">${M}월 점검</span>
+      <span class="pill ${tone}">${tone === 'good' ? '양호' : tone === 'warn' ? '주의' : '위험'}</span></div>
+    <div class="coach-msg">${esc(head)}</div>
+    <div class="coach-grid">
+      <div><small>${now ? '월말 예상' : '쓴 돈'}</small><b class="num ${gap > 0 ? 'exp' : ''}">${won(c.forecastTotal)}</b></div>
+      <div><small>${p.total ? `${M}월 예산` : '평소 한 달'}</small><b class="num">${won(base)}</b></div>
+      <div><small>눈여겨볼 점</small><b class="num">${shown.length + c.often.length + (c.small.n >= 15 ? 1 : 0)}개</b></div></div></div>`;
+
+  // 눈여겨볼 점
+  const issue = (name, tag, toneT, lines) => `<div class="li check-row"><div class="l"><div class="coach-row"><span>${name}</span>${tag ? `<span class="tag ${toneT}">${tag}</span>` : ''}</div>
+    ${lines.filter(Boolean).map((l) => `<div class="s">${l}</div>`).join('')}</div></div>`;
+  const items = shown.map((pr) => {
+    const x = pr.row;
+    const name = esc(catName(x.categoryId));
+    let tag, toneT, line;
+    if (pr.kind === 'over') { tag = '초과'; toneT = 'bad'; line = `예산 ${won(x.limit)}원을 ${man(pr.amount)} 넘었어요.`; }
+    else if (pr.kind === 'pace') { tag = '주의'; toneT = 'warn'; line = `이 속도면 월말 ${man(x.forecast)}, 예산보다 ${man(pr.amount)} 더 써요.`; }
+    else if (pr.kind === 'new') { tag = '평소엔 없던 지출'; toneT = 'warn'; line = `${now ? '이 속도면 ' : ''}${man(x.forecast)}을 ${now ? '쓰게 돼요' : '썼어요'}. 평소엔 거의 안 쓰던 분류예요.`; }
+    else { tag = '평소보다 많음'; toneT = 'warn'; line = `${now ? '이 속도면 월말 ' : ''}${man(x.forecast)}, 평소 한 달 ${man(x.usual)}보다 ${man(pr.amount)} 많아요.`; }
+    const big = pr.big.map((e) => `${md(e.date)} '${esc(e.content || catName(x.categoryId))}' ${won(e.amount)}원 한 건이 컸어요. 자주 있는 지출이 아니면 크게 걱정하지 않아도 돼요.`);
+    return issue(name, tag, toneT, [line, ...big]);
+  });
+  for (const x of c.often) {
+    items.push(issue(esc(catName(x.categoryId)), '잦음', 'warn',
+      [`이번 달 벌써 ${x.count}번이에요. ${now ? `이 속도면 ${Math.round(x.countForecast)}번, ` : ''}평소엔 한 달 ${Math.round(x.avgCount)}번이에요.`]));
+  }
+  if (c.small.n >= 15) items.push(issue('1만원 안 되는 지출', '자잘한 지출', 'warn', [`${now ? '이번 달 지금까지 ' : ''}${c.small.n}건, 합계 ${won(c.small.sum)}원이에요. 하나하나는 작아도 모이면 커요.`]));
+  const issues = `<div class="card"><h3>눈여겨볼 점</h3>${items.length ? items.join('') : '<div class="li"><div class="l"><div class="s">크게 눈에 띄는 문제는 없어요. 지금처럼 가면 돼요.</div></div></div>'}</div>`;
+
+  // 이렇게 줄여 보세요
+  const cutRows = c.cuts.map((cu) => {
+    const x = cu.row;
+    const name = esc(catName(x.categoryId));
+    const goal = x.limit != null ? '예산' : '평소';
+    let line;
+    if (cu.kind === 'habit') line = `평소 한 달 ${man(x.usual)}. 10%만 줄여도 한 달 ${man(cu.save)}, 1년이면 ${man(cu.save * 12)} 아껴요.`;
+    else if (!now) line = `다음 달엔 ${goal}만큼만 쓰면 ${man(cu.save)} 아낄 수 있어요.`;
+    else if (cu.daily > 0) line = `남은 ${p.left + 1}일 동안 하루 ${man(cu.daily)} 안쪽으로 쓰면 ${goal} 수준에 맞춰요. 이대로 가는 것보다 ${man(cu.save)} 아껴요.`;
+    else line = `이미 ${goal}만큼 썼어요. 남은 ${p.left + 1}일은 꼭 필요할 때만 쓰면 ${man(cu.save)}까지 아낄 수 있어요.`;
+    return `<div class="li check-row"><div class="l"><div class="coach-row"><span>${name}</span><span class="num good">${man(cu.save)}${cu.kind === 'habit' ? '/월' : ''}</span></div><div class="s">${line}</div></div></div>`;
+  }).join('');
+  const cuts = cutRows ? `<div class="card"><h3>이렇게 줄여 보세요 <span class="h3-note">오른쪽은 아낄 수 있는 돈</span></h3>${cutRows}</div>` : '';
+
+  const places = c.places.length ? `<div class="card"><h3>${M}월에 많이 쓴 곳 <span class="h3-note">고정비 빼고</span></h3>${c.places.map((x) => `<div class="li"><div class="l">${esc(x.name)}<div class="s">${esc(catName(x.categoryId))} · ${x.n}건</div></div><div class="r num exp">${won(x.sum)}</div></div>`).join('')}</div>` : '';
+
+  const fx = c.fixed;
+  const fixedCard = fx.rows.length ? `<div class="card"><h3>고정비 <span class="h3-note">한 달 ${man(fx.total)} · 지출의 ${Math.round(fx.share * 100)}%</span></h3>
+    ${fx.rows.map((x) => `<div class="li"><div class="l">${esc(catName(x.categoryId))}</div><div class="r num">${won(x.usual)}</div></div>`).join('')}
+    <div class="coach-legend" style="padding:6px 16px 10px">고정비는 한 번 줄이면 매달 아껴져요. 안 쓰는 구독이나 더 싼 요금제가 있는지 확인해 보세요.</div></div>` : '';
+
+  const good = c.good.length ? `<div class="card"><h3>잘하고 있어요</h3>${c.good.map((x) => `<div class="li"><div class="l">${esc(catName(x.categoryId))}<div class="s">평소 한 달 ${man(x.usual)}보다 ${man(x.usual - x.forecast)} 덜 ${now ? '쓸 것 같아요' : '썼어요'}</div></div><span class="tag good">절약</span></div>`).join('')}</div>` : '';
+
+  return hero + issues + cuts + places + fixedCard + good;
+}

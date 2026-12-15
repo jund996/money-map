@@ -253,3 +253,110 @@ export function streak(mx, plans, year, month) {
 }
 
 export { ymKey };
+
+/**
+ * 점검: what is off this month and where cutting back would help most.
+ * Every category is read against its usual month (fixed costs against their recent amount) and, where it has one,
+ * its budget. p is the month's pace() result.
+ */
+export function checkup({ mx, h, p, year, month, tx, fixed, startDay, today }) {
+  const k = ymKey(year, month);
+  const r = p.range;
+  const end = p.current ? today : r.end;
+  const isExp = (e) => e.type === 'expense';
+  const monthTx = p.current || p.past ? tx.filter((e) => isExp(e) && e.date >= r.start && e.date <= end) : [];
+  const catOf = (e) => e.categoryId || 'none';
+  const budgetOf = new Map(p.cats.map((c) => [c.categoryId, c]));
+  const project = (spent, usual) => {
+    if (!p.current) return spent;
+    const rate = p.w * (spent / Math.max(1, p.elapsed)) + (1 - p.w) * (usual / p.totalDays);
+    return spent + rate * p.left;
+  };
+
+  // How often each category is used: this month (projected to a full month) against the usual month.
+  const months = new Set(h.months);
+  const countPast = new Map(), countNow = new Map();
+  for (const e of tx) {
+    if (!isExp(e)) continue;
+    const c = catOf(e);
+    if (e.date >= r.start && e.date <= end) countNow.set(c, (countNow.get(c) || 0) + 1);
+    else {
+      const q = periodOf(e.date, startDay);
+      if (months.has(ymKey(q.year, q.month))) countPast.set(c, (countPast.get(c) || 0) + 1);
+    }
+  }
+
+  const cats = new Set([...h.usual.keys(), ...(mx.get(k)?.cats.keys() || [])]);
+  const rows = [];
+  for (const c of cats) {
+    const isFixed = fixed.has(c);
+    const usual = isFixed ? h.recent.get(c) || 0 : h.usual.get(c) || 0;
+    const spent = catAmt(mx, k, c);
+    const forecast = isFixed ? (p.current ? Math.max(spent, usual) : spent) : project(spent, usual);
+    const b = budgetOf.get(c);
+    const target = b ? b.limit : usual;
+    const n = countNow.get(c) || 0;
+    const avgCount = h.months.length ? (countPast.get(c) || 0) / h.months.length : 0;
+    const countForecast = p.current ? (n / Math.max(1, p.elapsed)) * p.totalDays : n;
+    rows.push({ categoryId: c, fixed: isFixed, usual, spent, forecast, limit: b?.limit ?? null, status: b?.status ?? null,
+      target, excess: forecast - target, count: n, avgCount, countForecast });
+  }
+
+  // One purchase bigger than that category's whole usual month.
+  const bigOnes = monthTx.filter((e) => !fixed.has(catOf(e)) && e.amount >= 200000 && e.amount >= (h.usual.get(catOf(e)) || 0))
+    .sort((a, b) => b.amount - a.amount).slice(0, 3);
+
+  const flex = rows.filter((x) => !x.fixed);
+  const problems = [];
+  for (const x of flex) {
+    const big = bigOnes.filter((e) => catOf(e) === x.categoryId);
+    if (x.limit != null && (x.status === 'over' || x.status === 'risk' || x.status === 'warn')) {
+      problems.push({ kind: x.status === 'over' ? 'over' : 'pace', row: x, amount: x.status === 'over' ? x.spent - x.limit : x.forecast - x.limit, big });
+    } else if (x.limit == null && x.excess >= Math.max(50000, x.usual * 0.3) && x.spent > 0) {
+      problems.push({ kind: x.usual < 10000 ? 'new' : 'above', row: x, amount: x.excess, big });
+    }
+  }
+  problems.sort((a, b) => b.amount - a.amount);
+  const often = flex.filter((x) => x.avgCount >= 3 && x.countForecast >= x.avgCount * 1.3 && x.count >= 3)
+    .sort((a, b) => b.countForecast / b.avgCount - a.countForecast / a.avgCount).slice(0, 3);
+
+  // Where cutting back helps: first what is above its usual or budget, then the biggest everyday categories.
+  const cuts = [];
+  for (const pr of problems) {
+    const x = pr.row;
+    const canSave = p.current ? Math.min(x.excess, x.forecast - x.spent) : x.excess;
+    if (canSave <= 0 && p.current) continue;
+    cuts.push({ kind: 'back', row: x, save: Math.max(0, canSave), daily: p.current ? Math.max(0, x.target - x.spent) / (p.left + 1) : null });
+  }
+  const listed = new Set(cuts.map((c) => c.row.categoryId));
+  for (const x of [...flex].sort((a, b) => b.usual - a.usual)) {
+    if (cuts.length >= 5) break;
+    if (listed.has(x.categoryId) || x.usual < 100000) continue;
+    cuts.push({ kind: 'habit', row: x, save: x.usual * 0.1 });
+  }
+
+  const small = monthTx.filter((e) => !fixed.has(catOf(e)) && e.amount < 10000);
+  const places = new Map();
+  for (const e of monthTx) {
+    if (fixed.has(catOf(e))) continue;
+    const name = (e.content || '').trim();
+    if (!name) continue;
+    const v = places.get(name) || { name, categoryId: catOf(e), sum: 0, n: 0 };
+    v.sum += e.amount; v.n++;
+    places.set(name, v);
+  }
+  const fixedRows = rows.filter((x) => x.fixed && x.usual > 0).sort((a, b) => b.usual - a.usual);
+  const fixedTotal = fixedRows.reduce((t, x) => t + x.usual, 0);
+  const good = flex.filter((x) => x.usual >= 50000 && (p.current || p.past) && x.forecast <= x.usual * 0.85)
+    .sort((a, b) => (b.usual - b.forecast) - (a.usual - a.forecast)).slice(0, 3);
+
+  const forecastTotal = p.total ? p.total.forecast : rows.reduce((t, x) => t + x.forecast, 0);
+  const usualTotal = rows.reduce((t, x) => t + x.usual, 0);
+  return {
+    forecastTotal, usualTotal, problems, often, cuts: cuts.slice(0, 5), bigOnes,
+    small: { n: small.length, sum: small.reduce((t, e) => t + e.amount, 0) },
+    places: [...places.values()].sort((a, b) => b.sum - a.sum).slice(0, 5),
+    fixed: { rows: fixedRows.slice(0, 6), total: fixedTotal, share: usualTotal ? fixedTotal / usualTotal : 0 },
+    good,
+  };
+}

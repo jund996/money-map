@@ -8,12 +8,14 @@ import { openEntry } from './views/entry.js';
 import { pickMonthHtml } from './views/common.js';
 import * as ledger from './views/ledger.js';
 import * as stats from './views/stats.js';
+import * as budget from './views/budget.js';
 import * as assets from './views/assets.js';
 import * as more from './views/more.js';
 
 const TABS = [
   ['ledger', '가계부', icon.book, ledger],
   ['stats', '통계', icon.chart, stats],
+  ['budget', '예산', icon.target, budget],
   ['assets', '자산', icon.wallet, assets],
   ['more', '더보기', icon.more, more],
 ];

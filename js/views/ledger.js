@@ -31,7 +31,7 @@ export function render(ui) {
       ${periodNote(range)}
       <div class="seg">${VIEWS.map(([k, l]) => `<button class="${ui.ledgerView === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}</button>`).join('')}</div>
     </header>
-    ${ui.smsPrompt ? '<div class="banner"><span>카드 문자를 복사해 두셨나요?</span><button data-act="smsClip">붙여넣기</button></div>' : ''}
+    ${ui.smsPrompt ? '<div class="banner"><span>카드 문자를 복사해 두셨나요?</span><span class="banner-acts"><button data-act="smsClip">붙여넣기</button><button class="banner-x" data-act="smsDismiss" aria-label="안내 닫기">×</button></span></div>' : ''}
     ${backupBanner()}
     ${ui.ledgerView === 'monthly' ? '' : sumStrip(t)}
     ${body}
@@ -186,6 +186,7 @@ const actions = {
   searchType: (t, ui) => { ui.search.type = t.dataset.t; ui.rerender(); },
   favorites: (t, ui) => openFavorites(ui),
   sms: (t, ui) => openSms(ui, 'clipboard'),
+  smsDismiss: (t, ui) => { ui.smsPrompt = false; ui.rerender(); },
   smsClip: (t, ui) => { ui.smsPrompt = false; ui.rerender(); openSms(ui, 'clipboard'); },
   backupNow: (t, ui) => ui.backup(),
 };
