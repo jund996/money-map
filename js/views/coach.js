@@ -3,7 +3,7 @@ import * as store from '../store.js';
 import { state, catName, sortedCategories } from '../store.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
-import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget, checkup } from '../coach.js';
+import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget, checkup, overview } from '../coach.js';
 
 const TONE = { calm: 'good', track: 'good', ok: 'good', warn: 'warn', risk: 'bad', over: 'bad' };
 const LABEL = { calm: '여유', track: '순항', ok: '달성', warn: '주의', risk: '위험', over: '초과' };
@@ -513,5 +513,56 @@ export function checkView(ui) {
 
   const good = c.good.length ? `<div class="card"><h3>잘하고 있어요</h3>${c.good.map((x) => `<div class="li"><div class="l">${esc(catName(x.categoryId))}<div class="s">평소 한 달 ${man(x.usual)}보다 ${man(x.usual - x.forecast)} 덜 ${now ? '쓸 것 같아요' : '썼어요'}</div></div><span class="tag good">절약</span></div>`).join('')}</div>` : '';
 
-  return hero + issues + cuts + places + fixedCard + good;
+  return overviewCard(ctx) + hero + issues + cuts + places + fixedCard + good;
+}
+
+/** 지난 1년 지출 진단: the whole year at a glance, with the main problems and what to try. */
+function overviewCard(ctx) {
+  const now = nowPeriod();
+  const o = overview({ mx: ctx.mx, tx: state.tx, startDay: ctx.sd, nowYear: now.year, nowMonth: now.month, fixed: ctx.fixed, nameOf: catName });
+  if (!o) return '';
+  const names = (rows) => rows.map((r) => catName(r.categoryId)).join(', ');
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const found = [];
+  if (o.big.share >= 0.2 && o.big.n) {
+    found.push({ t: '큰 지출 몇 건이 평균을 끌어올려요',
+      a: `100만원 넘는 지출 ${o.big.n}건이 1년 지출의 ${pct(o.big.share)}예요${o.big.cats.length ? `(주로 ${esc(names(o.big.cats))})` : ''}. 이것만 빼면 한 달 평균이 ${man(o.avg)}에서 ${man(o.big.avgWithout)}으로 내려가요.`,
+      b: '목돈 지출은 생활비와 나눠서, 1년 계획으로 미리 모아 두는 게 좋아요.' });
+  }
+  if (o.back.share >= 0.03) {
+    const parts = [];
+    if (o.back.pairs) parts.push(`같은 금액을 나중에 돌려받은 지출 ${o.back.pairs}건(${man(o.back.pairSum)})`);
+    if (o.back.refunds) parts.push(`환불·환급으로 들어온 돈 ${o.back.refunds}건(${man(o.back.refundSum)})`);
+    found.push({ t: '돌려받은 돈이 지출에 그대로 남아 있어요',
+      a: `${parts.join('과 ')}이 있어요. 실제로 쓴 돈은 1년 지출보다 최대 ${pct(o.back.share)} 적어요.`,
+      b: '계약금처럼 돌려받을 돈은 지출 대신 이체로 적으면 통계가 실제와 가까워져요.' });
+  }
+  if (o.growth && o.growth.rate >= 0.1) {
+    const ups = o.growth.ups.slice(0, 2);
+    found.push({ t: `1년 전보다 ${pct(o.growth.rate)} 더 썼어요`,
+      a: `${man(o.growth.prevTotal)}에서 ${man(o.total)}으로 늘었어요.${ups.length ? ` 많이 늘어난 건 ${ups.map((u) => `${esc(catName(u.categoryId))}(+${man(u.diff)})`).join(', ')}이에요.` : ''}`,
+      b: ups.length ? `${esc(catName(ups[0].categoryId))}${ups[0].after > 0 ? '부터' : ''} 예산을 따로 정해 두면 늘어나는 걸 막을 수 있어요.` : '늘어난 분류부터 예산을 정해 보세요.' });
+  }
+  if (o.etc.share >= 0.08) {
+    found.push({ t: `'기타'로 적은 지출이 ${pct(o.etc.share)}예요`,
+      a: `1년에 ${man(o.etc.sum)}이 어디에 쓰였는지 분류로는 안 보여요. 줄일 곳을 찾기 어려워져요.`,
+      b: '기타에 자주 적는 내용은 새 분류로 만들어 두세요.' });
+  }
+  const top = o.top[0];
+  if (found.length < 4 && top && top.share >= 0.12 && !o.big.cats.some((c) => c.categoryId === top.categoryId)) {
+    const n = catName(top.categoryId);
+    found.push({ t: `${esc(n)}${iyeyo(n) === '이에요' ? '이' : '가'} 지출에서 가장 커요`, a: `1년 지출의 ${pct(top.share)}, 한 달 ${man(top.sum / o.keys.length)} 꼴이에요.`, b: `${esc(n)} 예산을 정해서 페이스를 지켜보세요.` });
+  }
+  if (found.length < 4 && o.fixed.share >= 0.3) {
+    found.push({ t: `고정비가 지출의 ${pct(o.fixed.share)}예요`, a: `매달 ${man(o.fixed.monthly)} 정도가 고정으로 나가요.`, b: '안 쓰는 구독이나 더 싼 요금제가 있는지 확인해 보세요.' });
+  }
+  const first = (k) => `${Number(k.slice(2, 4))}년 ${Number(k.slice(5, 7))}월`;
+  const head = o.median < o.avg * 0.85
+    ? `한 달 평균 ${man(o.avg)}이지만, 보통 달은 ${man(o.median)} 정도 써요. 큰 지출이 있는 달이 평균을 끌어올려요.`
+    : `한 달 평균 ${man(o.avg)}, 보통 달은 ${man(o.median)} 정도 써요.`;
+  const rows = found.slice(0, 4).map((f, i) => `<div class="li check-row"><div class="l"><div class="coach-row"><span>${i + 1}. ${f.t}</span></div>
+    <div class="s">${f.a}</div><div class="s ov-tip">${f.b}</div></div></div>`).join('');
+  return `<div class="card ov-card"><h3>지난 1년 지출 진단 <span class="h3-note">${first(o.keys[0])} ~ ${first(o.keys[o.keys.length - 1])}</span></h3>
+    <div class="coach-msg ov-head">${esc(head)}</div>
+    ${rows || '<div class="li"><div class="l"><div class="s">1년 전체로 보면 크게 눈에 띄는 문제는 없어요.</div></div></div>'}</div>`;
 }

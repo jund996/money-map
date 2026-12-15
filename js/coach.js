@@ -360,3 +360,81 @@ export function checkup({ mx, h, p, year, month, tx, fixed, startDay, today }) {
     good,
   };
 }
+
+const REFUND_WORDS = /환불|취소|반환|환급|캐시백|돌려/;
+const NOT_REFUND = /연말정산/; // a tax refund isn't money back from a purchase
+
+/**
+ * 전체 지출 진단: the last 12 finished months as a whole, not category by category.
+ * nowYear/nowMonth: the month in progress, which is left out. nameOf(categoryId) gives a category's name.
+ * Returns null when there are fewer than 6 months of records.
+ */
+export function overview({ mx, tx, startDay = 1, nowYear, nowMonth, fixed = new Set(), nameOf = (c) => c }) {
+  const keys = monthsBefore(nowYear, nowMonth, 12);
+  const prevKeys = monthsBefore(nowYear, nowMonth, 24).slice(0, 12);
+  const have = keys.filter((k) => mx.has(k));
+  if (have.length < 6) return null;
+  const inWin = new Set(keys);
+  const keyOf = (d) => { const p = periodOf(d, startDay); return ymKey(p.year, p.month); };
+  const totals = keys.map((k) => totAmt(mx, k));
+  const total = totals.reduce((t, v) => t + v, 0);
+  const avg = total / keys.length;
+  const med = median(totals);
+  const exp = tx.filter((e) => e.type === 'expense' && inWin.has(keyOf(e.date)));
+  const inc = tx.filter((e) => e.type === 'income');
+
+  // Big one-off entries (1M+, outside fixed costs).
+  const big = exp.filter((e) => e.amount >= 1000000 && !fixed.has(e.categoryId || 'none'));
+  const bigSum = big.reduce((t, e) => t + e.amount, 0);
+  const bigCats = new Map();
+  for (const e of big) { const c = e.categoryId || 'none'; bigCats.set(c, (bigCats.get(c) || 0) + e.amount); }
+
+  // Money that came back: an expense followed within 120 days by income of exactly the same amount,
+  // and income that reads as a refund (환불, 환급, 취소 and the like).
+  const used = new Set();
+  const pairs = [];
+  for (const e of [...exp].sort((a, b) => b.amount - a.amount)) {
+    if (e.amount < 100000) break;
+    const back = inc.find((i) => !used.has(i) && i.amount === e.amount && i.date >= e.date && days(e.date, i.date) <= 120);
+    if (back) { used.add(back); pairs.push({ expense: e, income: back }); }
+  }
+  const lo = keys[0], hi = keys[keys.length - 1];
+  const refunds = inc.filter((i) => !used.has(i) && (() => { const k = keyOf(i.date); return k >= lo && k <= hi; })()
+    && REFUND_WORDS.test(`${i.content || ''} ${i.memo || ''} ${nameOf(i.categoryId)}`) && !NOT_REFUND.test(`${i.content || ''} ${i.memo || ''}`));
+  const pairSum = pairs.reduce((t, x) => t + x.expense.amount, 0);
+  const refundSum = refunds.reduce((t, i) => t + i.amount, 0);
+
+  // Categories over the year.
+  const cats = new Map();
+  for (const k of keys) for (const [c, v] of mx.get(k)?.cats || []) cats.set(c, (cats.get(c) || 0) + v);
+  const catRows = [...cats].map(([categoryId, sum]) => ({ categoryId, sum, share: total ? sum / total : 0, fixed: fixed.has(categoryId) }))
+    .sort((a, b) => b.sum - a.sum);
+  const etc = catRows.filter((r) => r.categoryId === 'none' || /^기타/.test(nameOf(r.categoryId) || ''));
+  const etcSum = etc.reduce((t, r) => t + r.sum, 0);
+  const fixedSum = catRows.filter((r) => r.fixed).reduce((t, r) => t + r.sum, 0);
+
+  // Against the year before.
+  const prevHave = prevKeys.filter((k) => mx.has(k)).length;
+  const prevTotal = prevKeys.reduce((t, k) => t + totAmt(mx, k), 0);
+  let growth = null;
+  if (prevHave >= 10 && prevTotal > 0) {
+    const ups = [];
+    for (const r of catRows) {
+      const before = prevKeys.reduce((t, k) => t + catAmt(mx, k, r.categoryId), 0);
+      ups.push({ categoryId: r.categoryId, before, after: r.sum, diff: r.sum - before });
+    }
+    growth = { prevTotal, rate: total / prevTotal - 1, ups: ups.filter((u) => u.diff > 0).sort((a, b) => b.diff - a.diff).slice(0, 3) };
+  }
+
+  const peak = keys.reduce((m, k) => (totAmt(mx, k) > totAmt(mx, m) ? k : m), keys[0]);
+  return {
+    keys, total, avg, median: med, peak: { key: peak, total: totAmt(mx, peak) },
+    big: { n: big.length, sum: bigSum, share: total ? bigSum / total : 0, avgWithout: (total - bigSum) / keys.length,
+      cats: [...bigCats].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([categoryId, sum]) => ({ categoryId, sum })) },
+    back: { pairs: pairs.length, pairSum, refunds: refunds.length, refundSum, share: total ? (pairSum + refundSum) / total : 0 },
+    etc: { sum: etcSum, share: total ? etcSum / total : 0 },
+    fixed: { sum: fixedSum, share: total ? fixedSum / total : 0, monthly: fixedSum / keys.length },
+    top: catRows.filter((r) => !r.fixed).slice(0, 3),
+    growth,
+  };
+}
