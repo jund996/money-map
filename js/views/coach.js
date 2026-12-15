@@ -22,12 +22,33 @@ function fixedSet(h) {
   return new Set(Array.isArray(saved) ? saved : h.autoFixed);
 }
 
+const nowPeriod = () => periodOf(todayYmd(), state.settings.monthStartDay);
+
 function context(ui) {
   const sd = state.settings.monthStartDay;
   const mx = monthlyExpense(state.tx, sd);
-  const h = history(mx, ui.year, ui.month);
+  const now = nowPeriod();
+  const h = history(mx, ui.year, ui.month, ymKey(now.year, now.month));
   return { sd, mx, h, fixed: fixedSet(h) };
 }
+
+// ---- Budgets by month ----
+// Each budget row carries month 'YYYY-MM'. A month without its own rows uses the latest earlier month's,
+// so a budget carries on until a new one is made. Rows from before this change have no month and count
+// as the base for months that have nothing earlier.
+
+/** The budget rows that apply to a month: { list, own, from } (from = the month they were made for). */
+export function budgetsFor(year, month) {
+  const k = ymKey(year, month);
+  const own = state.budgets.filter((b) => b.month === k);
+  if (own.length) return { list: own, own: true, from: k };
+  const earlier = [...new Set(state.budgets.map((b) => b.month).filter((m) => m && m < k))].sort().pop();
+  if (earlier) return { list: state.budgets.filter((b) => b.month === earlier), own: false, from: earlier };
+  return { list: state.budgets.filter((b) => !b.month), own: false, from: null };
+}
+
+const totalOf = (list) => list.find((b) => !b.categoryId)?.amount || 0;
+const monthOf = (k) => Number(k.slice(5));
 
 const watch = (cats) => {
   if (!cats.length) return '';
@@ -57,11 +78,12 @@ function pbar(spent, limit, expected, status) {
   return `<div class="pbar ${TONE[status] || ''}"><i style="width:${pct}%"></i>${mark}</div>`;
 }
 
-function hero(ui, p) {
+function hero(ui, p, bf = {}) {
   const t = p.total;
   const st = t.status;
   const pill = st ? `<span class="pill ${TONE[st]}">${LABEL[st]}</span>` : '';
-  const level = coachSettings().level ? ` · ${levelOf(coachSettings().level).label}` : '';
+  const lk = coachSettings().plans?.[ymKey(ui.year, ui.month)]?.level;
+  const level = lk ? ` · ${levelOf(lk).label}` : '';
   let grid;
   if (p.current) {
     const todayLeft = Math.max(0, t.todayLimit - t.todaySpent);
@@ -74,7 +96,7 @@ function hero(ui, p) {
       <div><small>${t.spent > t.limit ? '넘은 돈' : '남은 돈'}</small><b class="num ${t.spent > t.limit ? 'exp' : ''}">${won(Math.abs(t.limit - t.spent))}</b></div></div>`;
   const note = p.current ? `<div class="coach-legend">세로선은 오늘까지 쓰면 딱 맞는 금액이에요 · ${p.totalDays - p.left}일째 / ${p.totalDays}일</div>` : '';
   return `<div class="card coach-hero">
-    <div class="coach-top"><span class="coach-title">${ui.month}월 예산${level}</span>${pill}</div>
+    <div class="coach-top"><span class="coach-title">${ui.month}월 예산${bf.own === false && bf.from ? ` · ${monthOf(bf.from)}월 예산 이어 쓰는 중` : level}</span>${pill}</div>
     <div class="coach-msg">${p.current || p.past ? esc(message(p)) : '아직 시작 전인 달이에요.'}</div>
     <button class="coach-amt" data-act="editTotal"><b class="num">${won(t.spent)}</b><span class="num"> / ${won(t.limit)}</span><span class="edit-hint">수정</span></button>
     ${pbar(t.spent, t.limit, p.current ? t.expected : null, st)}${note}${grid}</div>`;
@@ -110,7 +132,12 @@ function recordCard(ui, p, ctx) {
     const d = p.total.spent - p.prevSame;
     items.push(['지난달 같은 날보다', `${man(d)} ${d > 0 ? '더' : '덜'}`, d > 0 ? 'bad' : 'good']);
   }
-  const plans = coachSettings().plans;
+  const plans = {};
+  for (let i = 1; i <= 36; i++) {
+    const q = shiftMonth(ui.year, ui.month, -i);
+    const t = totalOf(budgetsFor(q.year, q.month).list);
+    if (t) plans[ymKey(q.year, q.month)] = { total: t };
+  }
   const n = streak(ctx.mx, plans, ui.year, ui.month);
   items.push(['연속 달성', n ? `${n}개월째` : '이번 달이 첫 도전', n ? 'good' : '']);
   return `<div class="card"><h3>이번 달 기록</h3><div class="coach-stats">${items.map(([l, v, tone]) => `<div><small>${l}</small><b class="${tone}">${esc(v)}</b></div>`).join('')}</div></div>`;
@@ -120,18 +147,17 @@ function recordCard(ui, p, ctx) {
 const baek = (v) => `${(Math.round(v / 100000) / 10).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}백`;
 
 function historyCard(ui, p, ctx) {
-  const plans = coachSettings().plans || {};
-  const totalB = p.total?.limit || 0;
   const keys = [];
   for (let i = 6; i >= 0; i--) { const q = shiftMonth(ui.year, ui.month, -i); keys.push([q, ymKey(q.year, q.month)]); }
-  const vals = keys.map(([q, k]) => ({ q, k, v: ctx.mx.get(k)?.total || 0, plan: plans[k]?.total ?? totalB }));
+  const vals = keys.map(([q, k]) => ({ q, k, v: ctx.mx.get(k)?.total || 0, plan: totalOf(budgetsFor(q.year, q.month).list) }));
   const max = Math.max(1, ...vals.map((x) => Math.max(x.v, x.plan))) * 1.15;
-  const pastKept = vals.slice(0, 6).filter((x) => x.v > 0 && x.v <= x.plan).length;
+  const pastKept = vals.slice(0, 6).filter((x) => x.plan && x.v > 0 && x.v <= x.plan).length;
+  const pastPlanned = vals.slice(0, 6).filter((x) => x.plan).length;
   const bars = vals.map((x, i) => {
     const cur = i === vals.length - 1;
-    const over = x.v > x.plan;
+    const over = x.plan > 0 && x.v > x.plan;
     return `<div class="hb ${cur ? 'cur' : ''}"><div class="hb-col"><i class="${over ? 'bad' : 'good'}" style="height:${(x.v / max) * 100}%"></i>
-      <u style="bottom:${(x.plan / max) * 100}%"></u><em class="${over ? 'exp' : ''}" style="bottom:${(x.v / max) * 100}%">${baek(x.v)}</em></div>
+      ${x.plan ? `<u style="bottom:${(x.plan / max) * 100}%"></u>` : ''}<em class="${over ? 'exp' : ''}" style="bottom:${(x.v / max) * 100}%">${baek(x.v)}</em></div>
       <small>${x.q.month}월</small></div>`;
   }).join('');
   // Right-hand axis: the budget line's amount at its own height (one label per distinct budget, skipping ones that would overlap).
@@ -143,52 +169,64 @@ function historyCard(ui, p, ctx) {
   }
   const axis = `<div class="hb ax"><div class="hb-col">${marks.map((m) => `<em style="bottom:${m.pos}%">${baek(m.v)}</em>`).join('')}</div><small>&nbsp;</small></div>`;
   return `<div class="card"><h3>최근 6개월</h3><div class="hist">${bars}${axis}</div>
-    <div class="coach-legend" style="padding:0 10px 8px">막대 위는 그달 쓴 돈, 오른쪽 숫자는 예산 가로선이에요. 백은 백만원이에요. 지난 6개월 중 ${pastKept}번 예산 안에서 썼어요${vals.slice(0, 6).some((x) => !plans[x.k]) ? ' (기록이 없는 달은 지금 예산 기준)' : ''}.</div></div>`;
+    <div class="coach-legend" style="padding:0 10px 8px">막대 위는 그달 쓴 돈, 오른쪽 숫자는 예산 가로선이에요. 백은 백만원이에요.${pastPlanned ? ` 예산을 세운 지난 ${pastPlanned}달 중 ${pastKept}번 예산 안에서 썼어요.` : ''}</div></div>`;
 }
 
 export function coachView(ui) {
   const ctx = context(ui);
-  const budgets = state.budgets;
-  const buttons = `<div class="form"><button class="btn" data-act="autoBudget">예산 자동으로 짜기</button>
-    <button class="btn ghost" data-act="editBudget">${budgets.some((b) => !b.categoryId) ? '예산 고치기' : '예산 직접 정하기'}</button></div>`;
-  if (!budgets.some((b) => !b.categoryId)) {
-    return `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">예산 코치</span></div>
-      <div class="coach-msg">지난 지출을 보고 이번 달 예산을 짜 드려요. 바짝 절약, 조금 절약, 평소대로, 넉넉하게 중에서 고르면 돼요.</div>
-      <div class="coach-legend">예산을 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
+  const bf = budgetsFor(ui.year, ui.month);
+  const budgets = bf.list;
+  const M = ui.month;
+  const now = nowPeriod();
+  const k = ymKey(ui.year, ui.month), nowK = ymKey(now.year, now.month);
+  const next = shiftMonth(now.year, now.month, 1);
+  const hasTotal = budgets.some((b) => !b.categoryId);
+  const buttons = `<div class="form"><button class="btn" data-act="autoBudget">${M}월 예산 자동으로 짜기</button>
+    <button class="btn ghost" data-act="editBudget">${bf.own ? `${M}월 예산 고치기` : `${M}월 예산 직접 정하기`}</button>
+    ${k === nowK ? `<button class="btn ghost" data-act="autoBudgetNext">${next.month}월 예산 미리 짜기</button>` : ''}</div>`;
+  if (!hasTotal) {
+    const lead = k < nowK ? `${M}월은 예산을 짜지 않은 달이에요.` : `지난 지출을 보고 ${M}월 예산을 짜 드려요. 바짝 절약, 조금 절약, 평소대로, 넉넉하게 중에서 고르면 돼요.`;
+    return `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">${M}월 예산</span></div>
+      <div class="coach-msg">${lead}</div>
+      <div class="coach-legend">예산은 달마다 따로 저장돼요. 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
   }
   const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: state.tx });
-  const now = periodOf(todayYmd(), ctx.sd);
-  const isNow = now.year === ui.year && now.month === ui.month;
-  const plans = coachSettings().plans || {};
-  const renew = isNow && Object.keys(plans).length && !plans[ymKey(ui.year, ui.month)]
-    ? `<div class="card coach-renew"><div class="coach-msg">${ui.month}월이 시작됐어요. ${ui.month}월에 맞춰 예산을 새로 짜 볼까요?</div>
-      <button class="btn" data-act="autoBudget">${ui.month}월 예산 짜기</button></div>` : '';
-  return renew + hero(ui, p) + catCard(p) + recordCard(ui, p, ctx) + historyCard(ui, p, ctx) + buttons;
+  // A month that is using an earlier month's budget gets a nudge to make its own.
+  let renew = '';
+  if (!bf.own && k >= nowK) {
+    const was = bf.from ? `지금은 ${monthOf(bf.from)}월 예산을 그대로 이어서 쓰고 있어요.` : '';
+    const lead = k === nowK ? `${M}월이 시작됐어요. ${was} ${M}월에 맞춰 예산을 새로 짜 볼까요?` : `${M}월 예산을 미리 짜 둘 수 있어요. ${was}`;
+    renew = `<div class="card coach-renew"><div class="coach-msg">${lead.replace(/\s+/g, ' ').trim()}</div>
+      <button class="btn" data-act="autoBudget">${M}월 예산 짜기</button></div>`;
+  }
+  return renew + hero(ui, p, bf) + catCard(p) + recordCard(ui, p, ctx) + historyCard(ui, p, ctx) + buttons;
 }
 
-/** Save a set of budgets for every month, and note it as this month's plan. */
-async function saveBudgets(total, cats, patch = {}) {
+/** Save the budget for one month (replacing that month's rows only), and note it in the month's plan. */
+async function saveBudgets(year, month, total, cats, patch = {}) {
+  const k = ymKey(year, month);
+  const now = nowPeriod();
+  const nowK = ymKey(now.year, now.month);
+  // Rows from before budgets were kept by month stand for the month in progress.
+  const legacy = state.budgets.filter((b) => !b.month);
+  if (legacy.length) {
+    const keepLegacy = k !== nowK && !state.budgets.some((b) => b.month === nowK);
+    for (const b of legacy) {
+      if (keepLegacy) await store.saveItem('budgets', { ...b, month: nowK });
+      else await store.deleteItem('budgets', b.id);
+    }
+  }
   const keep = new Set();
-  const old = new Map(state.budgets.map((b) => [b.categoryId || '', b]));
-  const put = async (k, amount) => {
-    keep.add(k);
-    await store.saveItem('budgets', { ...(old.get(k) || {}), categoryId: k || null, amount });
+  const old = new Map(state.budgets.filter((b) => b.month === k).map((b) => [b.categoryId || '', b]));
+  const put = async (c, amount) => {
+    keep.add(c);
+    await store.saveItem('budgets', { ...(old.get(c) || {}), categoryId: c || null, amount, month: k });
   };
   await put('', total);
   for (const [c, v] of cats) if (v > 0) await put(c, v);
-  for (const [k, b] of old) if (!keep.has(k)) await store.deleteItem('budgets', b.id);
-  const p = periodOf(todayYmd(), state.settings.monthStartDay);
+  for (const [c, b] of old) if (!keep.has(c)) await store.deleteItem('budgets', b.id);
   const cs = coachSettings();
-  await store.saveSettings({ coach: { ...cs, ...patch, plans: { ...(cs.plans || {}), [ymKey(p.year, p.month)]: { total, level: patch.level ?? cs.level ?? null } } } });
-}
-
-/** Called after the manual budget editor saves, so this month keeps a plan too. */
-export async function notePlan() {
-  const t = state.budgets.find((b) => !b.categoryId);
-  if (!t) return;
-  const p = periodOf(todayYmd(), state.settings.monthStartDay);
-  const cs = coachSettings();
-  await store.saveSettings({ coach: { ...cs, plans: { ...(cs.plans || {}), [ymKey(p.year, p.month)]: { total: t.amount, level: null } } } });
+  await store.saveSettings({ coach: { ...cs, ...patch, plans: { ...(cs.plans || {}), [k]: { total, level: patch.level ?? cs.level ?? null } } } });
 }
 
 function basisText(h, M) {
@@ -211,13 +249,13 @@ function baseText(h, M, r) {
   return `월평균 ${won(d.level)} · 작년 ${M}월 ${won(d.years[0] || 0)} ${tag}`;
 }
 
-export function autoBudget(ui) {
-  const today = periodOf(todayYmd(), state.settings.monthStartDay);
+export function autoBudget(ui, target = null) {
+  const today = target || { year: ui.year, month: ui.month };
   const ctx = context({ year: today.year, month: today.month });
   const { h } = ctx;
   let level = coachSettings().level || 'firm';
   const fixed = new Set(ctx.fixed);
-  sheet('예산 자동으로 짜기', (body, close) => {
+  sheet(`${today.month}월 예산 자동으로 짜기`, (body, close) => {
     const draw = () => {
       if (h.months.length < 3) {
         body.innerHTML = `<div class="form"><p class="note">예산을 짜려면 지난 3개월 이상의 지출 기록이 필요해요. 기록이 쌓이면 다시 눌러 주세요.</p></div>`;
@@ -237,8 +275,8 @@ export function autoBudget(ui) {
           `${esc(catName(r.categoryId))} <button class="tag fixbtn ${r.fixed ? 'on' : ''}" data-fx="${esc(r.categoryId)}">고정</button>`, baseLine(r), r.amount)).join('')}
         ${row('__rest', '그 밖의 분류', `예상 ${won(s.restUsual)}`, s.rest)}
         <div class="li"><div class="l"><b>${today.month}월 전체 예산</b><div class="s">예상 지출 ${won(s.monthBase)}</div></div><b class="num" data-total></b></div></div>
-        <div class="form"><button class="btn" data-save>이 예산으로 시작하기</button>
-        <p class="note">달마다 지출이 달라서, 새 달이 시작되면 그 달 기준으로 다시 짜도록 알려 드려요.</p></div>`;
+        <div class="form"><button class="btn" data-save>${today.month}월 예산으로 저장</button>
+        <p class="note">예산은 달마다 따로 저장돼요. 다음 달 예산을 짜기 전까지는 이 예산을 이어서 써요.</p></div>`;
       const sumUp = () => {
         let t = 0;
         for (const i of body.querySelectorAll('[data-a]')) t += Math.max(0, parseAmount(i.value) || 0);
@@ -257,8 +295,8 @@ export function autoBudget(ui) {
         const total = sumUp();
         if (!(total > 0)) return toast('예산을 넣어 주세요');
         const cats = [...body.querySelectorAll('[data-a]')].filter((i) => i.dataset.a !== '__rest').map((i) => [i.dataset.a, Math.max(0, parseAmount(i.value) || 0)]);
-        await saveBudgets(total, cats, { level, fixed: [...fixed] });
-        close(); toast(`${levelOf(level).label} 예산으로 시작해요`);
+        await saveBudgets(today.year, today.month, total, cats, { level, fixed: [...fixed] });
+        close(); toast(target ? `${today.month}월 예산을 저장했어요. 위에서 ${today.month}월로 넘기면 볼 수 있어요` : `${today.month}월은 ${levelOf(level).label} 예산으로 가요`);
         ui.rerender();
       };
     };
@@ -276,7 +314,8 @@ export function autoBudget(ui) {
  * opts.pick: open with the category picker showing.
  */
 export function editPlan(ui, opts = {}) {
-  const today = periodOf(todayYmd(), state.settings.monthStartDay);
+  const today = { year: ui.year, month: ui.month };
+  const bf = budgetsFor(today.year, today.month);
   const ctx = context({ year: today.year, month: today.month });
   const { h } = ctx;
   const M = today.month;
@@ -285,8 +324,8 @@ export function editPlan(ui, opts = {}) {
   let level = cs.level || null;
   const spentNow = ctx.mx.get(ymKey(today.year, today.month))?.cats || new Map();
   const spentTotal = ctx.mx.get(ymKey(today.year, today.month))?.total || 0;
-  const tb = state.budgets.find((b) => !b.categoryId);
-  const vals = new Map(state.budgets.filter((b) => b.categoryId).map((b) => [b.categoryId, Math.round(b.amount)]));
+  const tb = bf.list.find((b) => !b.categoryId);
+  const vals = new Map(bf.list.filter((b) => b.categoryId).map((b) => [b.categoryId, Math.round(b.amount)]));
   let rest = Math.max(0, Math.round((tb?.amount || 0) - [...vals.values()].reduce((t, v) => t + v, 0)));
   let picking = !!opts.pick;
   let focus = opts.focus || null;
@@ -296,7 +335,7 @@ export function editPlan(ui, opts = {}) {
   const restUsual = () => Math.max(0, monthBase - [...vals.keys()].reduce((t, c) => t + baseOf(h, c, fixed), 0));
   const suggestFor = (c) => roundBudget(fixed.has(c) ? baseOf(h, c, fixed) : baseOf(h, c, fixed) * (1 - (level ? levelOf(level).cut : 0)));
 
-  sheet(tb ? '예산 고치기' : '예산 직접 정하기', (body, close) => {
+  sheet(bf.own ? `${M}월 예산 고치기` : `${M}월 예산 직접 정하기`, (body, close) => {
     const scroller = () => body.closest('.sheet-body') || body;
     const draw = () => {
       const keepTop = scroller().scrollTop;
@@ -307,7 +346,7 @@ export function editPlan(ui, opts = {}) {
         const over = used > (vals.get(c) || 0);
         return `<div class="li auto-row"><div class="l">${esc(catName(c))} <button class="tag fixbtn ${r.fixed ? 'on' : ''}" data-fx="${esc(c)}">고정</button>
           <div class="s">${baseText(h, M, r)}</div>
-          <div class="s">이번 달 지금까지 <span class="${over ? 'exp' : ''}">${won(used)}</span></div></div>
+          <div class="s">${M}월 지금까지 <span class="${over ? 'exp' : ''}">${won(used)}</span></div></div>
           <input inputmode="numeric" data-a="${esc(c)}" value="${vals.get(c) || 0}"><button class="rm" data-rm="${esc(c)}" aria-label="${esc(catName(c))} 예산 빼기">×</button></div>`;
       };
       const free = sortedCategories('expense').filter((c) => !c.hidden && !vals.has(c.id));
@@ -326,6 +365,7 @@ export function editPlan(ui, opts = {}) {
           <input inputmode="numeric" data-a="__rest" value="${rest}"></div>
         <div class="li"><div class="l"><b>${M}월 전체 예산</b><div class="s">예상 지출 ${won(Math.max(0, monthBase))} · 지금까지 ${won(spentTotal)}</div></div><b class="num" data-total></b></div></div>
         <div class="form"><button class="btn" data-save>이대로 저장</button>
+        ${!bf.own && bf.from ? `<p class="note">${monthOf(bf.from)}월 예산을 불러왔어요. 저장하면 ${M}월 예산으로 따로 남아요.</p>` : ''}
         <p class="note">× 를 누르면 그 분류 예산이 빠지고, 그 돈은 그 밖의 분류로 넘어가요. 전체 예산은 분류 예산과 그 밖의 분류를 더한 금액이에요.</p></div>`;
       const sumUp = () => {
         let t = 0;
@@ -368,8 +408,8 @@ export function editPlan(ui, opts = {}) {
       body.querySelector('[data-save]').onclick = async () => {
         const total = sumUp();
         if (!(total > 0)) return toast('예산을 넣어 주세요');
-        await saveBudgets(total, [...vals], { fixed: [...fixed], ...(level ? { level } : {}) });
-        close(); toast(tb ? '예산을 고쳤어요' : '예산을 정했어요');
+        await saveBudgets(today.year, today.month, total, [...vals], { fixed: [...fixed], ...(level ? { level } : {}) });
+        close(); toast(bf.own ? `${M}월 예산을 고쳤어요` : `${M}월 예산을 정했어요`);
         ui?.rerender?.();
       };
       scroller().scrollTop = keepTop;

@@ -235,6 +235,7 @@ const actions = {
   noop: () => {},
   editBudget: (t, ui) => editPlan(ui),
   autoBudget: (t, ui) => autoBudget(ui),
+  autoBudgetNext: (t, ui) => { const n = periodOf(todayYmd(), state.settings.monthStartDay); autoBudget(ui, shiftMonth(n.year, n.month, 1)); },
   editCat: (t, ui) => editCat(ui, t.dataset.c),
   editTotal: (t, ui) => editTotal(ui),
   addCat: (t, ui) => addCat(ui),

@@ -56,14 +56,16 @@ const totAmt = (mx, k) => mx.get(k)?.total || 0;
  * Fixed costs (paid nearly every month at about the same amount in the last 6 months) use their
  * recent median instead, since contracts change.
  */
-export function history(mx, year, month) {
-  const last12 = monthsBefore(year, month, 12).filter((k) => mx.has(k));
-  const last6 = monthsBefore(year, month, 6).filter((k) => mx.has(k));
+export function history(mx, year, month, until = null) {
+  // until: months at or after this key (the month in progress) are left out, so a budget for next month isn't built from a half month.
+  const ok = (k) => mx.has(k) && (!until || k < until);
+  const last12 = monthsBefore(year, month, 12).filter(ok);
+  const last6 = monthsBefore(year, month, 6).filter(ok);
   // Each past year: the same month and the 12 months that end with it.
   const years = [1, 2].map((d) => {
     const k = ymKey(year - d, month);
-    const win = [...monthsBefore(year - d, month, 11), k].filter((x) => mx.has(x));
-    return mx.has(k) && win.length >= 6 ? { k, win, weight: d === 1 ? 2 : 1 } : null;
+    const win = [...monthsBefore(year - d, month, 11), k].filter(ok);
+    return ok(k) && win.length >= 6 ? { k, win, weight: d === 1 ? 2 : 1 } : null;
   }).filter(Boolean);
   const trust = years.length >= 2 ? 0.8 : years.length ? 0.6 : 0;
 
