@@ -45,20 +45,22 @@ const catAmt = (mx, k, c) => mx.get(k)?.cats.get(c) || 0;
 const totAmt = (mx, k) => mx.get(k)?.total || 0;
 
 /**
- * Typical spending before (year, month): median of the last 6 months per category and in total,
+ * Typical spending before (year, month): median of the last 12 months per category and in total,
  * which categories look fixed (paid nearly every month at about the same amount),
  * and how this calendar month compared with its own surroundings a year ago.
  */
 export function history(mx, year, month) {
+  // Usual amounts come from the last 12 months; fixed costs are judged on the last 6, so recent changes count.
+  const last12 = monthsBefore(year, month, 12).filter((k) => mx.has(k));
   const last6 = monthsBefore(year, month, 6).filter((k) => mx.has(k));
   const cats = new Set();
-  for (const k of last6) for (const c of mx.get(k).cats.keys()) cats.add(c);
+  for (const k of last12) for (const c of mx.get(k).cats.keys()) cats.add(c);
   const usual = new Map();
   const autoFixed = new Set();
   for (const c of cats) {
+    usual.set(c, median(last12.map((k) => catAmt(mx, k, c))));
     const vals = last6.map((k) => catAmt(mx, k, c));
     const med = median(vals);
-    usual.set(c, med);
     const paid = vals.filter((v) => v > 0);
     if (last6.length >= 4 && paid.length >= last6.length - 1 && med > 0
       && (Math.max(...paid) - Math.min(...paid)) / med <= 0.3) autoFixed.add(c);
@@ -76,7 +78,7 @@ export function history(mx, year, month) {
   };
   const seasonCat = new Map([...cats].map((c) => [c, season((k) => catAmt(mx, k, c))]));
   const seasonTotal = season((k) => totAmt(mx, k));
-  return { months: last6, usual, usualTotal: median(last6.map((k) => totAmt(mx, k))), autoFixed, seasonCat, seasonTotal };
+  return { months: last12, usual, usualTotal: median(last12.map((k) => totAmt(mx, k))), autoFixed, seasonCat, seasonTotal };
 }
 
 const roundBudget = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);

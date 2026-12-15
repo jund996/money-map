@@ -184,7 +184,7 @@ export function autoBudget(ui) {
       const row = (key, name, usual, amount, extra = '') => `<div class="li auto-row"><div class="l">${name}${extra}<div class="s">평소 ${won(usual)}</div></div>
         <input inputmode="numeric" data-a="${esc(key)}" value="${Math.round(amount)}"></div>`;
       body.innerHTML = `<div class="form">
-        <p class="note">${first}~${last} 지출의 가운데값을 평소 금액으로 봤어요.${seasonNote}</p>
+        <p class="note">지난 1년(${first}~${last}) 지출의 가운데값을 평소 금액으로 봤어요.${seasonNote}</p>
         <div class="seg levels">${LEVELS.map((l) => `<button class="${l.k === level ? 'on' : ''}" data-l="${l.k}">${l.label}</button>`).join('')}</div>
         <p class="note">${esc(levelOf(level).desc)}. 고정비는 줄이지 않아요. 분류 옆 고정 표시를 누르면 고정비인지 바꿀 수 있어요.</p></div>
         <div class="card">${s.rows.map((r) => {
