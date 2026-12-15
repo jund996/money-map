@@ -137,7 +137,8 @@ export function cardBill(asset, tx, today) {
       else if (d > 0) paidAfter += d;
     }
   }
-  const unpaid = Math.max(0, -bal);
-  const due = Math.max(0, Math.min(Math.max(0, -atClose) - paidAfter, unpaid));
+  // Old-app amounts can carry fractions of a won; round so leftovers don't add up to 1원 in totals.
+  const unpaid = Math.max(0, -Math.round(bal));
+  const due = Math.max(0, Math.min(Math.max(0, -Math.round(atClose)) - Math.round(paidAfter), unpaid));
   return { due, unpaid, dueDate, lastClose };
 }
