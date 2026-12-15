@@ -44,7 +44,11 @@ export function budgetsFor(year, month) {
   if (own.length) return { list: own, own: true, from: k };
   const earlier = [...new Set(state.budgets.map((b) => b.month).filter((m) => m && m < k))].sort().pop();
   if (earlier) return { list: state.budgets.filter((b) => b.month === earlier), own: false, from: earlier };
-  return { list: state.budgets.filter((b) => !b.month), own: false, from: null };
+  // Rows from before budgets were kept by month belong to the month in progress.
+  const legacy = state.budgets.filter((b) => !b.month);
+  const now = nowPeriod();
+  const nowK = ymKey(now.year, now.month);
+  return { list: legacy, own: legacy.length > 0 && k === nowK, from: legacy.length && k > nowK ? nowK : null };
 }
 
 const totalOf = (list) => list.find((b) => !b.categoryId)?.amount || 0;
