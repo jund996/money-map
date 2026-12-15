@@ -80,19 +80,26 @@ function hero(ui, p) {
     ${pbar(t.spent, t.limit, p.current ? t.expected : null, st)}${note}${grid}</div>`;
 }
 
+function paceRow(p, c) {
+  let sub;
+  if (!c.limit) sub = `예산 없이 ${man(c.spent)} 썼어요`;
+  else if (c.status === 'over') sub = `${man(c.spent - c.limit)} 넘었어요`;
+  else if (p.current && (c.status === 'risk' || c.status === 'warn')) sub = `이 속도면 월말 ${man(c.forecast)} (예산의 ${Math.round((c.forecast / c.limit) * 100)}%)`;
+  else sub = `${man(c.limit - c.spent)} 남았어요`;
+  const tag = c.status ? `<span class="tag ${TONE[c.status]}">${LABEL[c.status]}</span>` : '';
+  const name = c.rest ? '그 밖의 분류 <span class="mut" style="font-size:11.5px">예산을 따로 정하지 않은 분류</span>'
+    : `${esc(catName(c.categoryId))}${c.fixed ? ' <span class="tag">고정</span>' : ''}`;
+  const act = c.rest ? 'data-act="editTotal"' : `data-act="editCat" data-c="${esc(c.categoryId)}"`;
+  return `<div class="li coach-cat ${c.rest ? 'coach-rest' : ''}" ${act}><div class="l"><div class="coach-row"><span>${name}</span>
+      <span class="num"><span class="${c.spent > c.limit ? 'exp' : ''}">${won(c.spent)}</span><span class="mut"> / ${won(c.limit)}</span></span></div>
+    ${pbar(c.spent, c.limit, p.current ? c.expected : null, c.status)}<div class="s">${tag}${esc(sub)}</div></div></div>`;
+}
+
 function catCard(p) {
-  if (!p.cats.length) return '';
-  const rows = [...p.cats].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || b.usedPct - a.usedPct).map((c) => {
-    let sub;
-    if (c.status === 'over') sub = `${man(c.spent - c.limit)} 넘었어요`;
-    else if (p.current && (c.status === 'risk' || c.status === 'warn')) sub = `이 속도면 월말 ${man(c.forecast)} (예산의 ${Math.round((c.forecast / c.limit) * 100)}%)`;
-    else sub = `${man(c.limit - c.spent)} 남았어요`;
-    const tag = c.status ? `<span class="tag ${TONE[c.status]}">${LABEL[c.status]}</span>` : '';
-    return `<div class="li coach-cat" data-act="editCat" data-c="${esc(c.categoryId)}"><div class="l"><div class="coach-row"><span>${esc(catName(c.categoryId))}${c.fixed ? ' <span class="tag">고정</span>' : ''}</span>
-        <span class="num"><span class="${c.spent > c.limit ? 'exp' : ''}">${won(c.spent)}</span><span class="mut"> / ${won(c.limit)}</span></span></div>
-      ${pbar(c.spent, c.limit, p.current ? c.expected : null, c.status)}<div class="s">${tag}${esc(sub)}</div></div></div>`;
-  }).join('');
+  if (!p.cats.length && !p.rest) return '';
+  const rows = [...p.cats].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || b.usedPct - a.usedPct).map((c) => paceRow(p, c)).join('');
   return `<div class="card"><h3>분류별 페이스 <span class="h3-note">누르면 예산을 고칠 수 있어요</span></h3>${rows}
+    ${p.rest ? paceRow(p, p.rest) : ''}
     <button class="li add-row" data-act="addCat">+ 분류 예산 추가</button></div>`;
 }
 

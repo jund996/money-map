@@ -183,6 +183,24 @@ export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }
       usedPct: b.amount ? spent / b.amount : 0 };
   });
 
+  // 그 밖의 분류: everything no category budget covers, against what the total leaves over.
+  let rest = null;
+  if (totalB) {
+    const has = new Set(catRows.map((x) => x.categoryId));
+    const limit = Math.max(0, totalB - catRows.reduce((t, x) => t + x.limit, 0));
+    const spent = Math.max(0, spentTotal - catRows.reduce((t, x) => t + x.spent, 0));
+    let fxSpent = 0, fxForecast = 0, fxUsual = 0;
+    for (const c of fixed) {
+      if (has.has(c)) continue;
+      const sc = spentCat(c);
+      fxSpent += sc; fxForecast += Math.max(sc, h.recent.get(c) || 0); fxUsual += h.usual.get(c) || 0;
+    }
+    const usual = Math.max(0, h.usualTotal - catRows.reduce((t, x) => t + (h.usual.get(x.categoryId) || 0), 0) - fxUsual);
+    const fc = current ? fxForecast + project(spent - fxSpent, usual, false) : spent;
+    if (limit || spent) rest = { categoryId: null, rest: true, limit, spent, forecast: fc, fixed: false, expected: limit ? limit * w : null,
+      status: status(spent, fc, limit), usedPct: limit ? spent / limit : 0 };
+  }
+
   // Total: fixed categories at their budget, everything else by pace.
   let fixedSpent = 0, fixedLimit = 0, fixedUsual = 0;
   for (const c of fixed) {
@@ -215,7 +233,7 @@ export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }
   return {
     range: r, current, past, elapsed, totalDays, left, w,
     total: totalB ? { limit: totalB, spent: spentTotal, forecast, expected, status: status(spentTotal, forecast, totalB), todayLimit, todaySpent } : null,
-    cats: catRows, prevSame: elapsed ? prevSame : null, noSpend,
+    cats: catRows, rest, prevSame: elapsed ? prevSame : null, noSpend,
   };
 }
 
