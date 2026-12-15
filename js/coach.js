@@ -2,10 +2,10 @@
 import { periodOf, periodRange, shiftMonth, parseYmd, addDays } from './util.js';
 
 export const LEVELS = [
-  { k: 'hard', label: '공격적', cut: 0.2, desc: '변동 지출을 평소보다 20% 줄여요' },
-  { k: 'firm', label: '약간 공격적', cut: 0.1, desc: '변동 지출을 평소보다 10% 줄여요' },
-  { k: 'normal', label: '보통', cut: 0, desc: '평소 쓰던 만큼으로 잡아요' },
-  { k: 'easy', label: '여유', cut: -0.1, desc: '평소보다 10% 넉넉하게 잡아요' },
+  { k: 'hard', label: '바짝 절약', cut: 0.2, desc: '변동 지출을 평소보다 20% 줄여요' },
+  { k: 'firm', label: '조금 절약', cut: 0.1, desc: '변동 지출을 평소보다 10% 줄여요' },
+  { k: 'normal', label: '평소대로', cut: 0, desc: '평소 쓰던 만큼으로 잡아요' },
+  { k: 'easy', label: '넉넉하게', cut: -0.1, desc: '평소보다 10% 넉넉하게 잡아요' },
 ];
 export const levelOf = (k) => LEVELS.find((l) => l.k === k) || LEVELS[2];
 

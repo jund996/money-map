@@ -133,7 +133,7 @@ export function coachView(ui) {
     <button class="btn ghost" data-act="editBudget">직접 정하기</button></div>`;
   if (!budgets.some((b) => !b.categoryId)) {
     return `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">예산 코치</span></div>
-      <div class="coach-msg">지난 지출을 보고 이번 달 예산을 짜 드려요. 공격적, 약간 공격적, 보통, 여유 중에서 강도를 고르면 돼요.</div>
+      <div class="coach-msg">지난 지출을 보고 이번 달 예산을 짜 드려요. 바짝 절약, 조금 절약, 평소대로, 넉넉하게 중에서 고르면 돼요.</div>
       <div class="coach-legend">예산을 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
   }
   const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: state.tx });
