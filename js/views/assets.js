@@ -20,7 +20,7 @@ export function render(ui) {
     const items = inGroup.filter(show).sort((a, b) => a.order - b.order);
     if (!items.length) continue;
     const sum = inGroup.filter((a) => a.status !== 'archived' && a.includeInTotal !== false).reduce((s, a) => s + (balances.get(a.id) || 0), 0);
-    body += `<div class="card"><div class="grp-head"><span>${esc(g.name)}</span><span class="num">${won(sum)}</span></div>
+    body += `<div class="card asset-group"><div class="grp-head"><span>${esc(g.name)}</span><span class="num ${sum < 0 ? 'exp' : ''}">${won(sum)}</span></div>
       ${items.map((a) => {
         const v = balances.get(a.id) || 0;
         const sub = [a.status === 'hidden' ? '숨김' : '', a.status === 'archived' ? '삭제한 자산' : '', a.card?.payDay ? `매달 ${a.card.payDay}일 결제` : '', a.includeInTotal === false ? '합계에서 뺌' : ''].filter(Boolean).join(' · ');

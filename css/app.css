@@ -199,3 +199,9 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .pick-grid .fill { background: var(--card); }
 
 .mini-btn.on { background: var(--accent-soft); color: var(--accent); }
+
+/* 자산 tab: each group stands apart, with a tinted header row */
+.asset-group { margin: 12px 10px; border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.asset-group .grp-head { background: var(--accent-soft); color: var(--text); font-size: 13px; font-weight: 700; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.asset-group .grp-head + .li { border-top: 0; }
+.asset-group .li:nth-child(odd) { background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
