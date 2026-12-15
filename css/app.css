@@ -240,7 +240,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .coach-cat { display: block; }
 .coach-cat .coach-row { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
 .coach-cat .s { margin-top: 4px !important; font-size: 11.5px !important; color: var(--sub) !important; }
-.hist { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 4px; height: 110px; }
+.hist { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 4px; height: 140px; }
 .hb { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
 .hb small { font-size: 10.5px; color: var(--muted); margin-top: 3px; }
 .hb.cur small { color: var(--text); font-weight: 700; }
@@ -265,3 +265,8 @@ button.coach-amt { display: flex; align-items: baseline; gap: 2px; width: 100%; 
 .h3-note { font-weight: 400; color: var(--muted); font-size: 11px; margin-left: 4px; }
 .add-row { width: 100%; justify-content: center; color: var(--accent); font-weight: 600; font-size: 13px; }
 .auto-row .rm { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 4px 2px 4px 8px; cursor: pointer; }
+.hb-col > em { position: absolute; left: -4px; right: -4px; margin-bottom: 2px; text-align: center; font-style: normal; font-size: 9.5px; line-height: 1; color: var(--sub); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hb-col > em.exp { color: var(--expense); }
+.hb.ax { flex: 0 0 30px; }
+.hb.ax .hb-col { border-left: 1px solid var(--line); }
+.hb.ax .hb-col > em { left: 3px; right: auto; margin: 0; transform: translateY(50%); color: var(--text); opacity: .7; font-weight: 600; }

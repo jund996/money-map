@@ -109,22 +109,34 @@ function recordCard(ui, p, ctx) {
   return `<div class="card"><h3>이번 달 기록</h3><div class="coach-stats">${items.map(([l, v, tone]) => `<div><small>${l}</small><b class="${tone}">${esc(v)}</b></div>`).join('')}</div></div>`;
 }
 
+/** 6,500,000 -> "6.5백" (백만원 단위, 차트용으로 짧게). */
+const baek = (v) => `${(Math.round(v / 100000) / 10).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}백`;
+
 function historyCard(ui, p, ctx) {
   const plans = coachSettings().plans || {};
   const totalB = p.total?.limit || 0;
   const keys = [];
   for (let i = 6; i >= 0; i--) { const q = shiftMonth(ui.year, ui.month, -i); keys.push([q, ymKey(q.year, q.month)]); }
   const vals = keys.map(([q, k]) => ({ q, k, v: ctx.mx.get(k)?.total || 0, plan: plans[k]?.total ?? totalB }));
-  const max = Math.max(1, ...vals.map((x) => Math.max(x.v, x.plan)));
+  const max = Math.max(1, ...vals.map((x) => Math.max(x.v, x.plan))) * 1.15;
   const pastKept = vals.slice(0, 6).filter((x) => x.v > 0 && x.v <= x.plan).length;
   const bars = vals.map((x, i) => {
     const cur = i === vals.length - 1;
     const over = x.v > x.plan;
     return `<div class="hb ${cur ? 'cur' : ''}"><div class="hb-col"><i class="${over ? 'bad' : 'good'}" style="height:${(x.v / max) * 100}%"></i>
-      <u style="bottom:${(x.plan / max) * 100}%"></u></div><small>${x.q.month}월</small></div>`;
+      <u style="bottom:${(x.plan / max) * 100}%"></u><em class="${over ? 'exp' : ''}" style="bottom:${(x.v / max) * 100}%">${baek(x.v)}</em></div>
+      <small>${x.q.month}월</small></div>`;
   }).join('');
-  return `<div class="card"><h3>최근 6개월</h3><div class="hist">${bars}</div>
-    <div class="coach-legend" style="padding:0 10px 8px">가로선은 그달 예산이에요. 지난 6개월 중 ${pastKept}번 예산 안에서 썼어요${vals.slice(0, 6).some((x) => !plans[x.k]) ? ' (기록이 없는 달은 지금 예산 기준)' : ''}.</div></div>`;
+  // Right-hand axis: the budget line's amount at its own height (one label per distinct budget, skipping ones that would overlap).
+  const marks = [];
+  for (const x of [...vals].reverse()) {
+    if (!x.plan) continue;
+    const pos = (x.plan / max) * 100;
+    if (marks.every((m) => Math.abs(m.pos - pos) >= 9)) marks.push({ pos, v: x.plan });
+  }
+  const axis = `<div class="hb ax"><div class="hb-col">${marks.map((m) => `<em style="bottom:${m.pos}%">${baek(m.v)}</em>`).join('')}</div><small>&nbsp;</small></div>`;
+  return `<div class="card"><h3>최근 6개월</h3><div class="hist">${bars}${axis}</div>
+    <div class="coach-legend" style="padding:0 10px 8px">막대 위는 그달 쓴 돈, 오른쪽 숫자는 예산 가로선이에요. 백은 백만원이에요. 지난 6개월 중 ${pastKept}번 예산 안에서 썼어요${vals.slice(0, 6).some((x) => !plans[x.k]) ? ' (기록이 없는 달은 지금 예산 기준)' : ''}.</div></div>`;
 }
 
 export function coachView(ui) {
