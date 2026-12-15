@@ -259,3 +259,8 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 }
 .coach-renew { padding: 8px 12px; border: 1px solid var(--accent); }
 .coach-renew .coach-msg { margin: 2px 0 4px; font-size: 14px; }
+button.coach-amt { display: flex; align-items: baseline; gap: 2px; width: 100%; text-align: left; padding: 0; }
+.edit-hint { margin-left: auto; font-size: 11px; color: var(--accent); font-weight: 600; }
+.coach-cat { cursor: pointer; }
+.h3-note { font-weight: 400; color: var(--muted); font-size: 11px; margin-left: 4px; }
+.add-row { width: 100%; justify-content: center; color: var(--accent); font-weight: 600; font-size: 13px; }

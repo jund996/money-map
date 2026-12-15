@@ -1,6 +1,6 @@
 // 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
 import * as store from '../store.js';
-import { state, catName } from '../store.js';
+import { state, catName, sortedCategories } from '../store.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
 import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey } from '../coach.js';
@@ -76,7 +76,7 @@ function hero(ui, p) {
   return `<div class="card coach-hero">
     <div class="coach-top"><span class="coach-title">${ui.month}월 예산${level}</span>${pill}</div>
     <div class="coach-msg">${p.current || p.past ? esc(message(p)) : '아직 시작 전인 달이에요.'}</div>
-    <div class="coach-amt"><b class="num">${won(t.spent)}</b><span class="num"> / ${won(t.limit)}</span></div>
+    <button class="coach-amt" data-act="editTotal"><b class="num">${won(t.spent)}</b><span class="num"> / ${won(t.limit)}</span><span class="edit-hint">수정</span></button>
     ${pbar(t.spent, t.limit, p.current ? t.expected : null, st)}${note}${grid}</div>`;
 }
 
@@ -88,11 +88,12 @@ function catCard(p) {
     else if (p.current && (c.status === 'risk' || c.status === 'warn')) sub = `이 속도면 월말 ${man(c.forecast)} (예산의 ${Math.round((c.forecast / c.limit) * 100)}%)`;
     else sub = `${man(c.limit - c.spent)} 남았어요`;
     const tag = c.status ? `<span class="tag ${TONE[c.status]}">${LABEL[c.status]}</span>` : '';
-    return `<div class="li coach-cat"><div class="l"><div class="coach-row"><span>${esc(catName(c.categoryId))}${c.fixed ? ' <span class="tag">고정</span>' : ''}</span>
+    return `<div class="li coach-cat" data-act="editCat" data-c="${esc(c.categoryId)}"><div class="l"><div class="coach-row"><span>${esc(catName(c.categoryId))}${c.fixed ? ' <span class="tag">고정</span>' : ''}</span>
         <span class="num"><span class="${c.spent > c.limit ? 'exp' : ''}">${won(c.spent)}</span><span class="mut"> / ${won(c.limit)}</span></span></div>
       ${pbar(c.spent, c.limit, p.current ? c.expected : null, c.status)}<div class="s">${tag}${esc(sub)}</div></div></div>`;
   }).join('');
-  return `<div class="card"><h3>분류별 페이스</h3>${rows}</div>`;
+  return `<div class="card"><h3>분류별 페이스 <span class="h3-note">누르면 예산을 고칠 수 있어요</span></h3>${rows}
+    <button class="li add-row" data-act="addCat">+ 분류 예산 추가</button></div>`;
 }
 
 function recordCard(ui, p, ctx) {
@@ -130,7 +131,7 @@ export function coachView(ui) {
   const ctx = context(ui);
   const budgets = state.budgets;
   const buttons = `<div class="form"><button class="btn" data-act="autoBudget">예산 자동으로 짜기</button>
-    <button class="btn ghost" data-act="editBudget">직접 정하기</button></div>`;
+    <button class="btn ghost" data-act="editBudget">예산 한꺼번에 고치기</button></div>`;
   if (!budgets.some((b) => !b.categoryId)) {
     return `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">예산 코치</span></div>
       <div class="coach-msg">지난 지출을 보고 이번 달 예산을 짜 드려요. 바짝 절약, 조금 절약, 평소대로, 넉넉하게 중에서 고르면 돼요.</div>
@@ -236,4 +237,77 @@ export function autoBudget(ui) {
     };
     draw();
   }, { full: true });
+}
+
+// ---- Editing a budget after it is made ----
+
+const totalBudget = () => state.budgets.find((b) => !b.categoryId);
+const catSum = () => state.budgets.filter((b) => b.categoryId).reduce((t, b) => t + b.amount, 0);
+
+/** Change one category's budget. The month total moves by the same amount, so the other categories keep their room. */
+export function editCat(ui, categoryId) {
+  const cur = state.budgets.find((b) => b.categoryId === categoryId);
+  const today = periodOf(todayYmd(), state.settings.monthStartDay);
+  const h = history(monthlyExpense(state.tx, state.settings.monthStartDay), today.year, today.month);
+  const d = h.detail.get(categoryId);
+  const tip = d ? `이번 달 예상 ${won(h.usual.get(categoryId) || 0)} · 최근 월평균 ${won(d.level)}` : '';
+  sheet(`${catName(categoryId)} 예산`, (body, close) => {
+    body.innerHTML = `<div class="form"><div class="fields"><div class="field"><label>한 달 예산</label>
+        <input inputmode="numeric" data-v value="${cur ? Math.round(cur.amount) : ''}" placeholder="0"></div></div>
+      ${tip ? `<p class="note">${tip}</p>` : ''}
+      <p class="note">늘리거나 줄인 만큼 전체 예산도 같이 바뀌어요.</p>
+      <button class="btn" data-save>저장</button>
+      ${cur ? '<button class="btn danger" data-del>이 분류 예산 빼기</button>' : ''}</div>`;
+    const input = body.querySelector('[data-v]');
+    setTimeout(() => input.focus(), 50);
+    const apply = async (amount) => {
+      const before = cur ? cur.amount : 0;
+      if (amount > 0) await store.saveItem('budgets', { ...(cur || {}), categoryId, amount });
+      else if (cur) await store.deleteItem('budgets', cur.id);
+      const t = totalBudget();
+      if (t) await store.saveItem('budgets', { ...t, amount: Math.max(catSum(), t.amount + (amount - before)) });
+      else await store.saveItem('budgets', { categoryId: null, amount: catSum() });
+      await notePlan();
+      close(); toast('예산을 고쳤어요'); ui.rerender();
+    };
+    body.querySelector('[data-save]').onclick = () => {
+      const v = parseAmount(input.value);
+      if (!Number.isFinite(v) || v < 0) return toast('금액을 넣어 주세요');
+      apply(v);
+    };
+    body.querySelector('[data-del]')?.addEventListener('click', () => apply(0));
+  });
+}
+
+export function editTotal(ui) {
+  const cur = totalBudget();
+  const min = catSum();
+  sheet('한 달 전체 예산', (body, close) => {
+    body.innerHTML = `<div class="form"><div class="fields"><div class="field"><label>전체 예산</label>
+        <input inputmode="numeric" data-v value="${cur ? Math.round(cur.amount) : ''}" placeholder="0"></div></div>
+      <p class="note">분류별 예산 합계는 ${won(min)}원이에요. 나머지는 예산을 따로 정하지 않은 분류에 쓰는 돈이에요.</p>
+      <button class="btn" data-save>저장</button></div>`;
+    const input = body.querySelector('[data-v]');
+    setTimeout(() => input.focus(), 50);
+    body.querySelector('[data-save]').onclick = async () => {
+      const v = parseAmount(input.value);
+      if (!Number.isFinite(v) || v <= 0) return toast('금액을 넣어 주세요');
+      if (v < min) return toast(`분류별 예산 합계 ${won(min)}원보다 작게는 못 정해요`);
+      await store.saveItem('budgets', { ...(cur || {}), categoryId: null, amount: v });
+      await notePlan();
+      close(); toast('전체 예산을 고쳤어요'); ui.rerender();
+    };
+  });
+}
+
+/** Pick a category that has no budget yet, then set its amount. */
+export function addCat(ui) {
+  const have = new Set(state.budgets.map((b) => b.categoryId));
+  const cats = sortedCategories('expense').filter((c) => !c.hidden && !have.has(c.id));
+  sheet('예산을 정할 분류', (body, close) => {
+    body.innerHTML = cats.length
+      ? `<div class="pick-grid">${cats.map((c) => `<button data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`
+      : '<div class="empty">모든 분류에 예산이 있어요.</div>';
+    body.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => { close(); editCat(ui, b.dataset.id); });
+  });
 }
