@@ -1,6 +1,7 @@
 // 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
 import * as store from '../store.js';
-import { state, catName, sortedCategories, viewTx, realOn } from '../store.js';
+import { state, catName, sortedCategories, viewTx, realOn, lumpOn } from '../store.js';
+import { lumpNow } from './lump.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
 import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget, checkup, overview } from '../coach.js';
@@ -176,6 +177,103 @@ function historyCard(ui, p, ctx) {
     <div class="coach-legend" style="padding:0 10px 8px">막대 위는 그달 쓴 돈, 오른쪽 숫자는 예산 가로선이에요. 백은 백만원이에요.${pastPlanned ? ` 예산을 세운 지난 ${pastPlanned}달 중 ${pastKept}번 예산 안에서 썼어요.` : ''}</div></div>`;
 }
 
+// ---- 한눈에 보기: this month's real spending against the monthly budget, and the lump budget ----
+
+const mw = (v) => `${Math.round(v / 10000).toLocaleString('ko-KR')}만원`;
+const ym = (k) => `${k.slice(2, 4)}.${Number(k.slice(5))}`;
+
+function nowCard(ui, ctx, bf) {
+  const M = ui.month;
+  const k = ymKey(ui.year, ui.month);
+  const spent = ctx.mx.get(k)?.total || 0;
+  const limit = totalOf(bf.list);
+  let monthSub;
+  if (!limit) monthSub = '월 예산을 정하면 여기서 남은 돈을 바로 볼 수 있어요.';
+  else if (spent > limit) monthSub = `${mw(spent - limit)} 넘었어요.`;
+  else monthSub = `${mw(limit - spent)} 남았어요.`;
+  const monthBlk = `<div class="now-blk">
+    <div class="now-top"><span>${M}월 실지출${lumpOn() ? ' <small>목돈 빼고</small>' : ''}</span><button class="chip sm" data-act="setMonth">${limit ? '예산 고치기' : '예산 정하기'}</button></div>
+    <div class="now-amt"><b class="num ${limit && spent > limit ? 'exp' : ''}">${won(spent)}</b>${limit ? `<span class="mut num"> / ${won(limit)}</span>` : ''}</div>
+    ${limit ? pbar(spent, limit, null, spent > limit ? 'over' : spent > limit * 0.9 ? 'warn' : 'track') : ''}
+    <div class="s">${esc(monthSub)}</div></div>`;
+
+  const L = lumpNow(k);
+  let lumpBlk;
+  if (!L) {
+    lumpBlk = `<div class="now-blk"><div class="now-top"><span>목돈 예산</span><button class="chip sm" data-act="editLump">정하기</button></div>
+      <div class="s">선물, 여행처럼 가끔 크게 나가는 돈은 1년 목돈 예산으로 따로 모아 보면 월 예산이 훨씬 지키기 쉬워져요.</div></div>`;
+  } else {
+    const c = L.cycle;
+    const usedPct = L.yearly > 0 ? Math.min(100, (L.spent / L.yearly) * 100) : 0;
+    const accPct = L.yearly > 0 ? Math.min(100, (L.accrued / L.yearly) * 100) : 0;
+    const tone = L.spent > L.yearly ? 'bad' : L.spent > L.accrued ? 'warn' : 'good';
+    const lead = !c.elapsed ? `${Number(c.from.slice(5))}월부터 쌓이기 시작해요.`
+      : L.left >= 0 ? `쌓인 ${mw(L.accrued)} 중 ${mw(L.spent)} 썼고, ${mw(L.left)}이 남아 있어요.`
+        : `쌓인 ${mw(L.accrued)}보다 ${mw(-L.left)} 당겨 썼어요. 남은 ${12 - c.elapsed}달은 목돈을 아끼면 맞출 수 있어요.`;
+    const tops = L.byCat.slice(0, 3).map(([cat, v]) => `${esc(catName(cat))} ${mw(v)}`).join(' · ');
+    lumpBlk = `<div class="now-blk" data-act="lumpList">
+      <div class="now-top"><span>목돈 예산 <small>${ym(c.from)}~${ym(c.to)} · ${c.elapsed}/12달</small></span><button class="chip sm" data-act="editLump">고치기</button></div>
+      <div class="now-amt"><b class="num ${L.spent > L.yearly ? 'exp' : ''}">${won(L.spent)}</b><span class="mut num"> / 1년 ${won(L.yearly)}</span></div>
+      <div class="pbar ${tone}"><i style="width:${usedPct}%"></i><u style="left:${accPct}%"></u></div>
+      <div class="coach-grid three now-grid">
+        <div><small>지금까지 쌓인 돈</small><b class="num">${mw(L.accrued)}</b></div>
+        <div><small>${L.left >= 0 ? '쓸 수 있는 돈' : '당겨 쓴 돈'}</small><b class="num ${L.left < 0 ? 'exp' : ''}">${mw(Math.abs(L.left))}</b></div>
+        <div><small>1년 남은 돈</small><b class="num ${L.yearLeft < 0 ? 'exp' : ''}">${mw(L.yearLeft)}</b></div></div>
+      <div class="s">${esc(lead)}</div>
+      ${tops ? `<div class="s mut">${tops} · 누르면 내역</div>` : ''}</div>`;
+  }
+
+  // The whole year at once: 12 monthly budgets plus the lump budget, against what has gone out so far.
+  let yearLine = '';
+  if (L && limit && L.cycle.elapsed) {
+    let planYear = L.yearly, planSoFar = L.accrued, used = L.spent;
+    L.cycle.months.forEach((mk, i) => {
+      const t = totalOf(budgetsFor(Number(mk.slice(0, 4)), Number(mk.slice(5))).list) || limit;
+      planYear += t;
+      if (i < L.cycle.elapsed) { planSoFar += t; used += ctx.mx.get(mk)?.total || 0; }
+    });
+    const gap = planSoFar - used;
+    yearLine = `<div class="now-year"><div class="now-top"><span>1년 전체 계획</span><span class="num">${mw(planYear)}</span></div>
+      <div class="s">월 예산 12달과 목돈을 더한 금액이에요. 이번 달까지 계획은 ${mw(planSoFar)}이고 지금까지 ${mw(used)} 썼어요 · <b class="${gap < 0 ? 'exp' : 'good'}">${gap < 0 ? `${mw(-gap)} 초과` : `${mw(gap)} 여유`}</b></div></div>`;
+  }
+  return `<div class="card now-card"><h3>한눈에 보기 <span class="h3-note">${realOn('budget') ? '실제 지출 기준' : '모든 지출 기준'}</span></h3>${monthBlk}${lumpBlk}${yearLine}</div>`;
+}
+
+/** A quick sheet for the month's total (the monthly real-spending budget). Category budgets stay as they are. */
+export function setMonth(ui) {
+  const bf = budgetsFor(ui.year, ui.month);
+  const M = ui.month;
+  const cats = bf.list.filter((b) => b.categoryId).map((b) => [b.categoryId, Math.round(b.amount)]);
+  const catSum = cats.reduce((t, [, v]) => t + v, 0);
+  let amount = totalOf(bf.list) || 0;
+  const QUICK = [3000000, 3500000, 4000000, 4500000];
+  sheet(`${M}월 실지출 예산`, (body, close) => {
+    const draw = () => {
+      body.innerHTML = `<div class="form">
+        <p class="note">${lumpOn() ? '목돈 예산에 넣은 분류와 큰 일회성 지출은 빼고, ' : ''}할부금 같은 고정비까지 포함해서 한 달에 쓸 돈이에요. 정하면 다음 달에도 그대로 이어져요.</p>
+        <div class="field"><label>${M}월 예산</label><input inputmode="numeric" data-amt value="${amount || ''}" placeholder="예: 3500000"></div>
+        <div class="chips">${QUICK.map((v) => `<button class="chip sm ${v === amount ? 'on' : ''}" data-v="${v}">${mw(v)}</button>`).join('')}</div>
+        ${catSum ? `<p class="note">분류별 예산 ${mw(catSum)}은 그대로 두고 남는 금액이 그 밖의 분류 예산이 돼요. 이보다 적게 정하면 분류별 예산도 같은 비율로 줄여요.</p>` : ''}
+        <button class="btn" data-save>이대로 저장</button>
+        <button class="btn ghost" data-full>분류별로 자세히 정하기</button></div>`;
+      const amt = body.querySelector('[data-amt]');
+      amt.oninput = () => { amount = Math.max(0, parseAmount(amt.value) || 0); };
+      body.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => { amount = Number(b.dataset.v); draw(); });
+      body.querySelector('[data-save]').onclick = async () => {
+        if (!(amount > 0)) return toast('예산을 넣어 주세요');
+        // Below the category budgets: shrink them in the same ratio as the total, so the rest keeps its share.
+        const old = totalOf(bf.list) || catSum;
+        const fit = amount < catSum ? cats.map(([c, v]) => [c, roundBudget((v * amount) / old)]) : cats;
+        await saveBudgets(ui.year, ui.month, amount, fit);
+        close(); toast(`${M}월 실지출 예산을 ${mw(amount)}으로 정했어요`);
+        ui?.rerender?.();
+      };
+      body.querySelector('[data-full]').onclick = () => { close(); editPlan(ui); };
+    };
+    draw();
+  });
+}
+
 export function coachView(ui) {
   const ctx = context(ui);
   const bf = budgetsFor(ui.year, ui.month);
@@ -185,12 +283,13 @@ export function coachView(ui) {
   const k = ymKey(ui.year, ui.month), nowK = ymKey(now.year, now.month);
   const next = shiftMonth(now.year, now.month, 1);
   const hasTotal = budgets.some((b) => !b.categoryId);
+  const top = nowCard(ui, ctx, bf);
   const buttons = `<div class="form"><button class="btn" data-act="autoBudget">${M}월 예산 자동으로 짜기</button>
     <button class="btn ghost" data-act="editBudget">${bf.own ? `${M}월 예산 고치기` : `${M}월 예산 직접 정하기`}</button>
     ${k === nowK ? `<button class="btn ghost" data-act="autoBudgetNext">${next.month}월 예산 미리 짜기</button>` : ''}</div>`;
   if (!hasTotal) {
     const lead = k < nowK ? `${M}월은 예산을 짜지 않은 달이에요.` : `지난 지출을 보고 ${M}월 예산을 짜 드려요. 바짝 절약, 조금 절약, 평소대로, 넉넉하게 중에서 고르면 돼요.`;
-    return `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">${M}월 예산</span></div>
+    return top + `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">${M}월 예산</span></div>
       <div class="coach-msg">${lead}</div>
       <div class="coach-legend">예산은 달마다 따로 저장돼요. 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
   }
@@ -203,7 +302,7 @@ export function coachView(ui) {
     renew = `<div class="card coach-renew"><div class="coach-msg">${lead.replace(/\s+/g, ' ').trim()}</div>
       <button class="btn" data-act="autoBudget">${M}월 예산 짜기</button></div>`;
   }
-  return renew + hero(ui, p, bf) + catCard(p) + recordCard(ui, p, ctx) + historyCard(ui, p, ctx) + buttons;
+  return top + renew + hero(ui, p, bf) + catCard(p) + recordCard(ui, p, ctx) + historyCard(ui, p, ctx) + buttons;
 }
 
 /** Save the budget for one month (replacing that month's rows only), and note it in the month's plan. */
@@ -562,7 +661,7 @@ function overviewCard(ctx) {
     : `한 달 평균 ${man(o.avg)}, 보통 달은 ${man(o.median)} 정도 써요.`;
   const rows = found.slice(0, 4).map((f, i) => `<div class="li check-row"><div class="l"><div class="coach-row"><span>${i + 1}. ${f.t}</span></div>
     <div class="s">${f.a}</div><div class="s ov-tip">${f.b}</div></div></div>`).join('');
-  return `<div class="card ov-card"><h3>지난 1년 지출 진단 <span class="h3-note">${first(o.keys[0])} ~ ${first(o.keys[o.keys.length - 1])}${realOn('budget') ? ' · 실제 지출 기준' : ''}</span></h3>
+  return `<div class="card ov-card"><h3>지난 1년 지출 진단 <span class="h3-note">${first(o.keys[0])} ~ ${first(o.keys[o.keys.length - 1])}${realOn('budget') ? ' · 실제 지출 기준' : ''}${lumpOn() ? ' · 목돈 빼고' : ''}</span></h3>
     <div class="coach-msg ov-head">${esc(head)}</div>
     ${rows || '<div class="li"><div class="l"><div class="s">1년 전체로 보면 크게 눈에 띄는 문제는 없어요.</div></div></div>'}</div>`;
 }

@@ -33,3 +33,16 @@ test('a hand mark wins: out leaves it out, keep keeps it in', () => {
   assert.equal(x.get('a').why, 'mark');
   assert.ok(!x.has('b') && !x.has('c') && !x.has('d'));
 });
+
+test('an installment stays in: named as one, or the same content in two months', () => {
+  const x = excluded([
+    tx('car', 'expense', 20000000, '2026-10-22', { categoryId: 'car', content: '차 계약' }),
+    tx('ins1', 'expense', 1490000, '2026-11-23', { categoryId: 'car', content: '자동차 할부금' }),
+    tx('p1', 'expense', 1500000, '2026-10-05', { categoryId: 'x', content: '렌탈 1/24' }),
+    tx('p2', 'expense', 1500000, '2026-11-05', { categoryId: 'x', content: '렌탈 2/24' }),
+    tx('gift', 'expense', 1500000, '2026-11-05', { categoryId: 'g', content: '선물' }),
+  ], { big: 1000000 });
+  assert.equal(x.get('car').why, 'big');
+  assert.equal(x.get('gift').why, 'big');
+  assert.ok(!x.has('ins1') && !x.has('p1') && !x.has('p2'));
+});

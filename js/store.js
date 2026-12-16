@@ -54,12 +54,27 @@ export function realOut() {
 }
 /** Whether a screen ('ledger' | 'stats' | 'budget') shows real spending. */
 export const realOn = (screen) => !!{ ...DEFAULT_SETTINGS.realView, ...(state.settings.realView || {}) }[screen];
-/** The entries a screen counts: all of them, or without those 실제 지출 보기 leaves out. */
+/** 목돈 예산 is set: a yearly amount and the categories it covers (see lump.js). */
+export const lumpOn = () => (state.settings.lump?.yearly || 0) > 0;
+export const lumpCats = () => new Set(lumpOn() ? state.settings.lump.cats || [] : []);
+/** What 실제 지출 보기 leaves out on a screen (an empty map when it is off there). */
+export const outFor = (screen) => (realOn(screen) ? realOut() : new Map());
+/**
+ * The entries a screen counts: all of them, or without those 실제 지출 보기 leaves out.
+ * With 목돈 예산 set, the budget screen also leaves out lump-category spending: the monthly budget is for the rest.
+ */
 export function viewTx(screen) {
-  if (!realOn(screen)) return state.tx;
+  const real = realOn(screen);
+  const lump = screen === 'budget' && lumpOn();
+  if (!real && !lump) return state.tx;
   const d = derived();
-  if (!d.realTx) { const x = realOut(); d.realTx = state.tx.filter((e) => !x.has(e.id)); }
-  return d.realTx;
+  const ck = `tx${real ? 'R' : ''}${lump ? 'L' : ''}`;
+  if (!d[ck]) {
+    const x = real ? realOut() : new Map();
+    const cats = lump ? lumpCats() : new Set();
+    d[ck] = state.tx.filter((e) => !x.has(e.id) && !(e.type === 'expense' && cats.has(e.categoryId || 'none')));
+  }
+  return d[ck];
 }
 
 export const assetName = (id) => derived().assetById.get(id)?.name ?? (id ? '알 수 없는 자산' : '');

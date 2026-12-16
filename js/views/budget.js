@@ -2,7 +2,8 @@
 import { monthNav, periodNote, realBar } from './common.js';
 import { state } from '../store.js';
 import { periodRange, periodOf, shiftMonth, todayYmd } from '../util.js';
-import { coachView, checkView, autoBudget, editPlan, editCat, editTotal, addCat } from './coach.js';
+import { coachView, checkView, autoBudget, editPlan, editCat, editTotal, addCat, setMonth } from './coach.js';
+import { editLump, lumpList } from './lump.js';
 
 const VIEWS = [['coach', '예산 코치'], ['check', '점검']];
 
@@ -32,4 +33,7 @@ const actions = {
   editCat: (t, ui) => editCat(ui, t.dataset.c),
   editTotal: (t, ui) => editTotal(ui),
   addCat: (t, ui) => addCat(ui),
+  setMonth: (t, ui) => setMonth(ui),
+  editLump: (t, ui) => editLump(ui),
+  lumpList: (t, ui) => lumpList(ui, `${ui.year}-${String(ui.month).padStart(2, '0')}`),
 };
