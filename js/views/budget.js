@@ -1,5 +1,5 @@
 // 예산 tab: the budget coach and a check-up of the month (what is off, where to cut back).
-import { monthNav, periodNote } from './common.js';
+import { monthNav, periodNote, realBar } from './common.js';
 import { state } from '../store.js';
 import { periodRange, periodOf, shiftMonth, todayYmd } from '../util.js';
 import { coachView, checkView, autoBudget, editPlan, editCat, editTotal, addCat } from './coach.js';
@@ -13,8 +13,15 @@ export function render(ui) {
       <div class="topbar-row"><span style="width:40px"></span>${monthNav(ui)}<span style="width:40px"></span></div>
       ${periodNote(periodRange(ui.year, ui.month, state.settings.monthStartDay))}
       <div class="seg">${VIEWS.map(([k, l]) => `<button class="${v === k ? 'on' : ''}" data-act="bview" data-v="${k}">${l}</button>`).join('')}</div>
-    </header>${body}`;
+    </header>${realBar('budget', yearBack(ui), '최근 1년')}${body}`;
   return { html, actions };
+}
+
+/** The year up to the chosen month: what the coach reads its usual month from. */
+function yearBack(ui) {
+  const sd = state.settings.monthStartDay;
+  const a = shiftMonth(ui.year, ui.month, -12);
+  return { start: periodRange(a.year, a.month, sd).start, end: periodRange(ui.year, ui.month, sd).end };
 }
 
 const actions = {

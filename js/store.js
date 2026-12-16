@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import { uid, todayYmd, daysInMonth, pad2 } from './util.js';
 import { balances, learnCategories } from './calc.js';
+import { excluded, BIG_DEFAULT } from './real.js';
 
 export const DEFAULT_SETTINGS = {
   monthStartDay: 1,
@@ -9,6 +10,9 @@ export const DEFAULT_SETTINGS = {
   lastBackupAt: null,
   lastAssetId: null,
   carryOver: false,
+  // 실제 지출 보기, per screen: leave out money that came back and big one-off spending.
+  realView: { ledger: false, stats: true, budget: true },
+  realBig: BIG_DEFAULT,
 };
 
 export const state = {
@@ -41,6 +45,22 @@ export function derived() {
 /** A card group: marked as one in the old app's backup, or named with 카드. Its assets are cards. */
 export const isCardGroup = (g) => !!g && (g.kind === 'card' || /카드/.test(g.name || ''));
 export const isCardAsset = (a) => !!a && isCardGroup(derived().groupById.get(a.groupId));
+
+/** Entries that 실제 지출 보기 leaves out (see real.js). */
+export function realOut() {
+  const d = derived();
+  if (!d.realOut) d.realOut = excluded(state.tx, { big: state.settings.realBig ?? BIG_DEFAULT, regular: state.settings.coach?.fixed || [] });
+  return d.realOut;
+}
+/** Whether a screen ('ledger' | 'stats' | 'budget') shows real spending. */
+export const realOn = (screen) => !!{ ...DEFAULT_SETTINGS.realView, ...(state.settings.realView || {}) }[screen];
+/** The entries a screen counts: all of them, or without those 실제 지출 보기 leaves out. */
+export function viewTx(screen) {
+  if (!realOn(screen)) return state.tx;
+  const d = derived();
+  if (!d.realTx) { const x = realOut(); d.realTx = state.tx.filter((e) => !x.has(e.id)); }
+  return d.realTx;
+}
 
 export const assetName = (id) => derived().assetById.get(id)?.name ?? (id ? '알 수 없는 자산' : '');
 export const catName = (id) => derived().catById.get(id)?.name ?? '미분류';

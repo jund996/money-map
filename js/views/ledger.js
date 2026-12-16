@@ -1,11 +1,11 @@
 // 가계부 tab: daily list, calendar, months of the year, summary. Plus quick entry and text-message paste.
 import * as store from '../store.js';
-import { state, derived, assetName, catName } from '../store.js';
+import { state, derived, assetName, catName, realOn, realOut, viewTx } from '../store.js';
 import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
 import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
 import { parseQuick, parseSms, splitMessages, learnSms, learnMerchants } from '../parse.js';
 import { esc, icon, sheet, toast } from '../ui.js';
-import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml } from './common.js';
+import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows } from './common.js';
 import { openEntry, defaultAssetId, assetOptions } from './entry.js';
 
 const VIEWS = [['daily', '일일'], ['calendar', '달력'], ['monthly', '월별'], ['summary', '요약']];
@@ -14,13 +14,19 @@ export function render(ui) {
   if (ui.search) return renderSearch(ui);
   const sd = state.settings.monthStartDay;
   const range = periodRange(ui.year, ui.month, sd);
-  const list = inRange(state.tx, range.start, range.end);
+  const all = inRange(state.tx, range.start, range.end);
+  // 실제 지출로 보기: rows that are left out stay in the list, tagged, but don't count in any total.
+  const real = realOn('ledger');
+  const outIds = real ? realOut() : null;
+  const list = real ? all.filter((e) => !outIds.has(e.id)) : all;
   const t = totals(list);
   let body = '';
-  if (ui.ledgerView === 'daily') body = daily(list);
-  else if (ui.ledgerView === 'calendar') body = calendar(ui, list, range);
+  dimRows(outIds);
+  if (ui.ledgerView === 'daily') body = daily(all, outIds);
+  else if (ui.ledgerView === 'calendar') body = calendar(ui, all, range, outIds);
   else if (ui.ledgerView === 'monthly') body = monthly(ui);
   else body = summary(ui, list, t, range);
+  dimRows(null);
 
   const html = `<header class="topbar">
       <div class="topbar-row">
@@ -34,6 +40,7 @@ export function render(ui) {
     ${ui.smsPrompt ? '<div class="banner"><span>카드 문자를 복사해 두셨나요?</span><span class="banner-acts"><button data-act="smsClip">붙여넣기</button><button class="banner-x" data-act="smsDismiss" aria-label="안내 닫기">×</button></span></div>' : ''}
     ${backupBanner()}
     ${ui.ledgerView === 'monthly' ? '' : sumStrip(t)}
+    ${ui.ledgerView === 'monthly' ? realBar('ledger', yearSpan(ui), `${ui.year}년`) : realBar('ledger', range, `${ui.month}월`)}
     ${body}
     <form class="quick" data-quick>
       <button type="button" class="qbtn" data-act="sms" aria-label="복사한 문자 붙여넣기">${icon.msg}</button>
@@ -52,13 +59,25 @@ function backupBanner() {
   return `<div class="banner"><span>${msg}</span><button data-act="backupNow">지금 백업</button></div>`;
 }
 
-function daily(list) {
-  if (!list.length) return '<div class="empty">이 달에는 내역이 없어요.<br>아래 칸에 "점심 9000"처럼 적어 보세요.</div>';
-  return byDay(list).map(dayGroupHtml).join('');
+/** Days with their totals; entries in outIds stay listed but aren't counted. */
+function dayGroups(list, outIds) {
+  const groups = byDay(list);
+  if (outIds) for (const g of groups) Object.assign(g, totals(g.items.filter((e) => !outIds.has(e.id))));
+  return groups;
 }
 
-function calendar(ui, list, range) {
-  const days = new Map(byDay(list).map((g) => [g.date, g]));
+function yearSpan(ui) {
+  const sd = state.settings.monthStartDay;
+  return { start: periodRange(ui.year, 1, sd).start, end: periodRange(ui.year, 12, sd).end };
+}
+
+function daily(list, outIds) {
+  if (!list.length) return '<div class="empty">이 달에는 내역이 없어요.<br>아래 칸에 "점심 9000"처럼 적어 보세요.</div>';
+  return dayGroups(list, outIds).map(dayGroupHtml).join('');
+}
+
+function calendar(ui, list, range, outIds) {
+  const days = new Map(dayGroups(list, outIds).map((g) => [g.date, g]));
   let start = range.start;
   while (parseYmd(start).getDay() !== 0) start = addDays(start, -1);
   let end = range.end;
@@ -83,7 +102,7 @@ function monthly(ui) {
   let rows = '', ti = 0, te = 0;
   for (let m = 12; m >= 1; m--) {
     const r = periodRange(ui.year, m, sd);
-    const t = totals(inRange(state.tx, r.start, r.end));
+    const t = totals(inRange(viewTx('ledger'), r.start, r.end));
     ti += t.income; te += t.expense;
     if (!t.income && !t.expense) continue;
     rows += `<div class="li" data-act="goMonth" data-m="${m}"><div class="l"><b>${m}월</b></div>
@@ -96,7 +115,7 @@ function monthly(ui) {
 function summary(ui, list, t, range) {
   const prev = shiftMonth(ui.year, ui.month, -1);
   const pr = periodRange(prev.year, prev.month, state.settings.monthStartDay);
-  const pt = totals(inRange(state.tx, pr.start, pr.end));
+  const pt = totals(inRange(viewTx('ledger'), pr.start, pr.end));
   const today = todayYmd();
   const lastDay = today >= range.start && today <= range.end ? today : range.end;
   const dayCount = Math.max(1, Math.round((parseYmd(lastDay) - parseYmd(range.start)) / 86400000) + 1);

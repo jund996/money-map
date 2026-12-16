@@ -1,6 +1,6 @@
 // 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
 import * as store from '../store.js';
-import { state, catName, sortedCategories } from '../store.js';
+import { state, catName, sortedCategories, viewTx, realOn } from '../store.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
 import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget, checkup, overview } from '../coach.js';
@@ -26,7 +26,7 @@ const nowPeriod = () => periodOf(todayYmd(), state.settings.monthStartDay);
 
 function context(ui) {
   const sd = state.settings.monthStartDay;
-  const mx = monthlyExpense(state.tx, sd);
+  const mx = monthlyExpense(viewTx('budget'), sd);
   const now = nowPeriod();
   const h = history(mx, ui.year, ui.month, ymKey(now.year, now.month));
   return { sd, mx, h, fixed: fixedSet(h) };
@@ -194,7 +194,7 @@ export function coachView(ui) {
       <div class="coach-msg">${lead}</div>
       <div class="coach-legend">예산은 달마다 따로 저장돼요. 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
   }
-  const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: state.tx });
+  const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: viewTx('budget') });
   // A month that is using an earlier month's budget gets a nudge to make its own.
   let renew = '';
   if (!bf.own && k >= nowK) {
@@ -446,11 +446,11 @@ export function checkView(ui) {
   const ctx = context(ui);
   const M = ui.month;
   const bf = budgetsFor(ui.year, ui.month);
-  const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets: bf.list, fixed: ctx.fixed, tx: state.tx });
+  const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets: bf.list, fixed: ctx.fixed, tx: viewTx('budget') });
   const card = (msg) => `<div class="card coach-hero"><div class="coach-top"><span class="coach-title">${M}월 점검</span></div><div class="coach-msg">${msg}</div></div>`;
   if (!p.current && !p.past) return card('아직 시작 전인 달이에요. 달이 시작되면 쓰는 대로 점검해 드려요.');
   if (ctx.h.months.length < 3) return card('점검하려면 지난 3개월 이상의 지출 기록이 필요해요.');
-  const c = checkup({ mx: ctx.mx, h: ctx.h, p, year: ui.year, month: ui.month, tx: state.tx, fixed: ctx.fixed, startDay: ctx.sd, today: todayYmd() });
+  const c = checkup({ mx: ctx.mx, h: ctx.h, p, year: ui.year, month: ui.month, tx: viewTx('budget'), fixed: ctx.fixed, startDay: ctx.sd, today: todayYmd() });
   const now = p.current;
   const shown = c.problems.slice(0, 5);
   const base = p.total ? p.total.limit : c.usualTotal;
@@ -519,7 +519,7 @@ export function checkView(ui) {
 /** 지난 1년 지출 진단: the whole year at a glance, with the main problems and what to try. */
 function overviewCard(ctx) {
   const now = nowPeriod();
-  const o = overview({ mx: ctx.mx, tx: state.tx, startDay: ctx.sd, nowYear: now.year, nowMonth: now.month, fixed: ctx.fixed, nameOf: catName });
+  const o = overview({ mx: ctx.mx, tx: viewTx('budget'), startDay: ctx.sd, nowYear: now.year, nowMonth: now.month, fixed: ctx.fixed, nameOf: catName });
   if (!o) return '';
   const names = (rows) => rows.map((r) => catName(r.categoryId)).join(', ');
   const pct = (v) => `${Math.round(v * 100)}%`;
@@ -527,7 +527,7 @@ function overviewCard(ctx) {
   if (o.big.share >= 0.2 && o.big.n) {
     found.push({ t: '큰 지출 몇 건이 평균을 끌어올려요',
       a: `100만원 넘는 지출 ${o.big.n}건이 1년 지출의 ${pct(o.big.share)}예요${o.big.cats.length ? `(주로 ${esc(names(o.big.cats))})` : ''}. 이것만 빼면 한 달 평균이 ${man(o.avg)}에서 ${man(o.big.avgWithout)}으로 내려가요.`,
-      b: '목돈 지출은 생활비와 나눠서, 1년 계획으로 미리 모아 두는 게 좋아요.' });
+      b: `목돈 지출은 생활비와 나눠서, 1년 계획으로 미리 모아 두는 게 좋아요.${realOn('budget') ? '' : ' 위쪽 "실제 지출로 보기"를 켜면 이런 지출을 빼고 볼 수 있어요.'}` });
   }
   if (o.back.share >= 0.03) {
     const parts = [];
@@ -535,7 +535,7 @@ function overviewCard(ctx) {
     if (o.back.refunds) parts.push(`환불·환급으로 들어온 돈 ${o.back.refunds}건(${man(o.back.refundSum)})`);
     found.push({ t: '돌려받은 돈이 지출에 그대로 남아 있어요',
       a: `${parts.join('과 ')}이 있어요. 실제로 쓴 돈은 1년 지출보다 최대 ${pct(o.back.share)} 적어요.`,
-      b: '계약금처럼 돌려받을 돈은 지출 대신 이체로 적으면 통계가 실제와 가까워져요.' });
+      b: realOn('budget') ? '돌려받은 돈의 원래 지출 내역을 열어 \'실제 지출\'에서 빼기를 고르면 합계에서 빠져요.' : '위쪽 "실제 지출로 보기"를 켜면 같은 금액을 돌려받은 지출은 자동으로 빠져요.' });
   }
   if (o.growth && o.growth.rate >= 0.1) {
     const ups = o.growth.ups.slice(0, 2);
@@ -562,7 +562,7 @@ function overviewCard(ctx) {
     : `한 달 평균 ${man(o.avg)}, 보통 달은 ${man(o.median)} 정도 써요.`;
   const rows = found.slice(0, 4).map((f, i) => `<div class="li check-row"><div class="l"><div class="coach-row"><span>${i + 1}. ${f.t}</span></div>
     <div class="s">${f.a}</div><div class="s ov-tip">${f.b}</div></div></div>`).join('');
-  return `<div class="card ov-card"><h3>지난 1년 지출 진단 <span class="h3-note">${first(o.keys[0])} ~ ${first(o.keys[o.keys.length - 1])}</span></h3>
+  return `<div class="card ov-card"><h3>지난 1년 지출 진단 <span class="h3-note">${first(o.keys[0])} ~ ${first(o.keys[o.keys.length - 1])}${realOn('budget') ? ' · 실제 지출 기준' : ''}</span></h3>
     <div class="coach-msg ov-head">${esc(head)}</div>
     ${rows || '<div class="li"><div class="l"><div class="s">1년 전체로 보면 크게 눈에 띄는 문제는 없어요.</div></div></div>'}</div>`;
 }

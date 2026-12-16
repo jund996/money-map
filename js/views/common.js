@@ -1,5 +1,5 @@
 // Pieces shared by several screens.
-import { state, assetName, catName } from '../store.js';
+import { state, assetName, catName, realOn, realOut } from '../store.js';
 import { won, weekday } from '../util.js';
 import { esc, icon } from '../ui.js';
 
@@ -25,6 +25,32 @@ export function sumStrip(t) {
   </div>`;
 }
 
+/**
+ * 실제 지출로 보기 switch for a screen, with how many entries in [start, end] it leaves out.
+ * label: how the count is described, e.g. '이번 달' or '최근 1년'.
+ */
+export function realBar(screen, range, label = '') {
+  const on = realOn(screen);
+  const x = realOut();
+  let n = 0, sum = 0;
+  for (const e of state.tx) {
+    if (e.date < range.start || e.date > range.end) continue;
+    const r = x.get(e.id);
+    if (!r) continue;
+    n++;
+    if (e.type === 'expense') sum += e.amount;
+  }
+  const what = n ? `${label ? label + ' ' : ''}${n}건${sum ? ` · ${sum >= 10000 ? Math.round(sum / 10000).toLocaleString('ko-KR') + '만원' : won(sum) + '원'}` : ''} ${on ? '빼는 중' : '뺄 수 있음'}` : `${label ? label + ' ' : ''}뺄 내역 없음`;
+  return `<div class="realbar ${on ? 'on' : ''}">
+    <button class="switch ${on ? 'on' : ''}" data-act="realView" data-screen="${screen}" role="switch" aria-checked="${on}" aria-label="실제 지출로 보기"><i></i></button>
+    <span class="rl" data-act="realView" data-screen="${screen}">실제 지출로 보기</span>
+    <button class="rn" data-act="realList" data-screen="${screen}" data-s="${range.start}" data-e="${range.end}">${what} ›</button></div>`;
+}
+
+let dimIds = null;
+/** Rows drawn after this show a 제외 tag when their id is in ids (null: none). */
+export function dimRows(ids) { dimIds = ids; }
+
 export function rowHtml(e) {
   let cat, title, meta, cls = '', amt = won(e.amount);
   const memo = e.memo ? ' · ' + e.memo.replace(/\s+/g, ' ') : '';
@@ -43,8 +69,9 @@ export function rowHtml(e) {
     meta = assetName(e.assetId) + memo;
     cls = e.type === 'income' ? 'inc' : 'exp';
   }
-  return `<div class="row" data-act="edit" data-id="${esc(e.id)}">
-    <div class="cat">${esc(cat)}</div>
+  const out = !!dimIds && dimIds.has(e.id);
+  return `<div class="row ${out ? 'out' : ''}" data-act="edit" data-id="${esc(e.id)}">
+    <div class="cat">${esc(cat)}${out ? '<span class="out-tag">제외</span>' : ''}</div>
     <div class="main"><div class="title">${esc(title)}</div><div class="meta">${esc(meta)}</div></div>
     <div class="amt num ${cls}">${amt}</div>
   </div>`;

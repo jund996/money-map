@@ -1,6 +1,7 @@
 // Add / edit / delete one entry.
 import * as store from '../store.js';
-import { state, derived, sortedAssets, sortedCategories, catName, assetName } from '../store.js';
+import { state, derived, sortedAssets, sortedCategories, catName, assetName, realOut } from '../store.js';
+import { WHY_LABEL } from '../real.js';
 import { parseAmount, todayYmd, pad2, addDays } from '../util.js';
 import { normKey } from '../calc.js';
 import { sheet, esc, toast, confirmBox } from '../ui.js';
@@ -130,6 +131,7 @@ export function openEntry(draft = {}) {
           <div class="field"><label>내용</label><input value="${esc(e.content || '')}" data-f="content" placeholder="${isTransfer ? '예: 카드값' : '예: 점심'}" autocomplete="off"></div>
         </div>
         <div class="fields"><div class="field memo"><textarea data-f="memo" rows="1" placeholder="메모">${esc(e.memo || '')}</textarea></div></div>
+        ${isTransfer || isAdjust ? '' : realField()}
         <button class="btn save ${e.type}" data-save>저장</button>
         ${e.sms ? `<p class="note">받은 문자: ${esc(e.sms.replace(/\s+/g, ' ').slice(0, 140))}</p>` : ''}
         ${isNew ? '' : '<button class="btn ghost" data-copy>복사해서 새로 쓰기</button>'}
@@ -137,6 +139,17 @@ export function openEntry(draft = {}) {
         ${isNew ? '' : '<button class="btn danger" data-del>삭제</button>'}
       </div>`;
       bind();
+    };
+
+    // 실제 지출로 보기에서 이 내역을 어떻게 셀지: 자동 / 빼기 / 포함.
+    const realField = () => {
+      const auto = !isNew && !e.real ? realOut().get(e.id) : null;
+      const note = e.real === 'out' ? '실제 지출로 볼 때 이 내역을 합계에서 빼요. 돌려받은 돈이나 한 번뿐인 지출에 쓰세요.'
+        : e.real === 'keep' ? '실제 지출로 볼 때도 이 내역은 항상 합계에 넣어요.'
+        : auto ? `지금은 자동으로 빠져요: ${WHY_LABEL[auto.why]}.` : '돌려받은 돈과 큰 일회성 지출이면 자동으로 빠져요.';
+      return `<div class="fields"><div class="field real-field"><label>실제 지출</label>
+        <div class="seg mini">${[['', '자동'], ['out', '빼기'], ['keep', '포함']].map(([k, l]) => `<button type="button" class="${(e.real || '') === k ? 'on' : ''}" data-real="${k}">${l}</button>`).join('')}</div></div>
+        <p class="note real-note">${note}</p></div>`;
     };
 
     const read = () => {
@@ -156,6 +169,7 @@ export function openEntry(draft = {}) {
         }
         draw();
       });
+      body.querySelectorAll('[data-real]').forEach((b) => b.onclick = () => { read(); e.real = b.dataset.real || undefined; draw(); });
       const amtIn = body.querySelector('[data-f="amount"]');
       amtIn.onblur = () => { const v = parseAmount(amtIn.value); if (Number.isFinite(v)) amtIn.value = fmtAmount(v); };
       const dateIn = body.querySelector('[data-f="date"]');
@@ -214,6 +228,7 @@ export function openEntry(draft = {}) {
       const out = { ...rest, amount };
       if (e.type === 'transfer' || e.type === 'adjust') delete out.categoryId; else delete out.toAssetId;
       if (!out.categoryId) delete out.categoryId;
+      if (!out.real || e.type === 'transfer' || e.type === 'adjust') delete out.real;
       const tsOld = draft.date === out.date && draft.time === out.time ? draft.ts : undefined;
       out.ts = tsOld || new Date(`${out.date}T${out.time || '12:00'}:00+09:00`).getTime();
       await store.saveTx(out);

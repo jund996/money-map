@@ -1,10 +1,10 @@
 // 통계 tab: share by category and totals by description.
 import * as store from '../store.js';
-import { state, catName, sortedCategories } from '../store.js';
+import { state, catName, sortedCategories, viewTx } from '../store.js';
 import { periodRange, periodOf, shiftMonth, won, todayYmd, parseYmd, parseAmount, addDays } from '../util.js';
 import { inRange, totals, categoryBreakdown, byDay, normKey } from '../calc.js';
 import { esc, sheet, toast } from '../ui.js';
-import { monthNav, periodNote, donut, PALETTE, dayGroupHtml } from './common.js';
+import { monthNav, periodNote, donut, PALETTE, dayGroupHtml, realBar } from './common.js';
 import { icon } from '../ui.js';
 
 const VIEWS = [['stats', '통계'], ['content', '내용']];
@@ -64,7 +64,7 @@ function navHtml(ui, r) {
 
 export function render(ui) {
   const range = statsRange(ui);
-  const list = inRange(state.tx, range.start, range.end);
+  const list = inRange(viewTx('stats'), range.start, range.end);
   let body;
   if (ui.statsView === 'content') body = content(ui, list);
   else body = stats(ui, list, range);
@@ -73,7 +73,7 @@ export function render(ui) {
   const html = `<header class="topbar">
       <div class="topbar-row"><div class="seg" style="flex:1;margin:0">${VIEWS.map(([k, l]) => `<button class="${ui.statsView === k ? 'on' : ''}" data-act="sview" data-v="${k}">${l}</button>`).join('')}</div>${unitBtn}</div>
       ${navHtml(ui, range)}
-    </header>${body}`;
+    </header>${realBar('stats', range, { week: '이 주', month: `${ui.month}월`, year: `${ui.year}년`, range: '이 기간' }[range.unit])}${body}`;
   return { html, actions };
 }
 
@@ -143,11 +143,11 @@ function series(ui, r) {
 function catDetail(ui, cid) {
   const range = statsRange(ui);
   const match = (e) => e.type === ui.statsType && (e.categoryId || 'none') === cid;
-  const list = inRange(state.tx, range.start, range.end).filter(match);
+  const list = inRange(viewTx('stats'), range.start, range.end).filter(match);
   const total = list.reduce((s, e) => s + e.amount, 0);
   let chart = '';
   if (range.unit !== 'range') {
-    const bars = series(ui, range).map((p) => ({ label: p.label, amount: inRange(state.tx, p.start, p.end).filter(match).reduce((s, e) => s + e.amount, 0) }));
+    const bars = series(ui, range).map((p) => ({ label: p.label, amount: inRange(viewTx('stats'), p.start, p.end).filter(match).reduce((s, e) => s + e.amount, 0) }));
     const max = Math.max(...bars.map((m) => m.amount), 1);
     const unitName = { week: '6주', month: '6개월', year: '6년' }[range.unit];
     chart = `<div class="card" style="margin-top:0"><h3>최근 ${unitName}</h3>

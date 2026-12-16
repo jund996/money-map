@@ -6,6 +6,7 @@ import { icon, sheet, el } from './ui.js';
 import { periodOf, todayYmd, shiftMonth } from './util.js';
 import { openEntry } from './views/entry.js';
 import { pickMonthHtml } from './views/common.js';
+import { toggleReal, realList } from './views/real.js';
 import * as ledger from './views/ledger.js';
 import * as stats from './views/stats.js';
 import * as budget from './views/budget.js';
@@ -42,6 +43,8 @@ const common = {
       draw();
     });
   },
+  realView: (t) => toggleReal(t.dataset.screen),
+  realList: (t) => realList(t.dataset.s, t.dataset.e),
   edit: (t) => { const e = state.tx.find((x) => x.id === t.dataset.id); if (e) openEntry(e); },
 };
 
