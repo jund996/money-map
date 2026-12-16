@@ -1,6 +1,6 @@
 // 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
 import * as store from '../store.js';
-import { state, catName, sortedCategories, viewTx, realOn, lumpOn } from '../store.js';
+import { state, catName, sortedCategories, viewTx, realOn, lumpOn, lumpCats } from '../store.js';
 import { lumpNow } from './lump.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
@@ -40,6 +40,14 @@ function context(ui) {
 
 /** The budget rows that apply to a month: { list, own, from } (from = the month they were made for). */
 export function budgetsFor(year, month) {
+  const r = rawBudgetsFor(year, month);
+  // A category moved to 목돈 예산 is no longer part of the monthly budget: hide its row here
+  // (its amount stays in the total as part of 그 밖의 분류 until the budget is saved again).
+  const lump = lumpCats();
+  return lump.size ? { ...r, list: r.list.filter((b) => !b.categoryId || !lump.has(b.categoryId)) } : r;
+}
+
+function rawBudgetsFor(year, month) {
   const k = ymKey(year, month);
   const own = state.budgets.filter((b) => b.month === k);
   if (own.length) return { list: own, own: true, from: k };
@@ -452,7 +460,8 @@ export function editPlan(ui, opts = {}) {
           <div class="s">${M}월 지금까지 <span class="${over ? 'exp' : ''}">${won(used)}</span></div></div>
           <input inputmode="numeric" data-a="${esc(c)}" value="${vals.get(c) || 0}"><button class="rm" data-rm="${esc(c)}" aria-label="${esc(catName(c))} 예산 빼기">×</button></div>`;
       };
-      const free = sortedCategories('expense').filter((c) => !c.hidden && !vals.has(c.id));
+      const lump = lumpCats();
+      const free = sortedCategories('expense').filter((c) => !c.hidden && !vals.has(c.id) && !lump.has(c.id));
       const picker = picking
         ? (free.length ? `<div class="grid-title">예산을 정할 분류</div><div class="pick-grid">${free.map((c) => `<button data-pick="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`
           : '<div class="empty">모든 분류에 예산이 있어요.</div>')
