@@ -35,3 +35,19 @@ test('plain copied messages are not treated as captures', () => {
   assert.equal(looksLikeShot('토스 지금\n10,000원 출금'), true);
   assert.equal(whenOf('오후 11:30', now).date, '2026-12-15');
 });
+
+test('times count back from when the shortcut ran, written on its first line', () => {
+  const d = read('가계부캡처 2026-12-16 08:30\n토스 5분 전\n10,000원 출금\n홍길동님에게 보냈어요');
+  assert.deepEqual([d[0].date, d[0].time], ['2026-12-16', '08:25']);
+  const n = read('가계부알림 2026-12-15 21:07\n현대카드\n스타벅스에서 5,800원 결제');
+  assert.deepEqual([n.length, n[0].date, n[0].time, n[0].amount, n[0].content], [1, '2026-12-15', '21:07', 5800, '스타벅스']);
+});
+
+test('a payment that came as a text message and as an app notification is found once', async () => {
+  const { nearSame } = await import('../js/parse.js');
+  const sms = { type: 'expense', amount: 5800, date: '2026-12-15', time: '21:06' };
+  assert.ok(nearSame({ type: 'expense', amount: 5800, date: '2026-12-15', time: '21:07' }, [sms]));
+  assert.equal(nearSame({ type: 'expense', amount: 5800, date: '2026-12-15', time: '21:30' }, [sms]), null);
+  assert.equal(nearSame({ type: 'expense', amount: 5900, date: '2026-12-15', time: '21:07' }, [sms]), null);
+  assert.ok(nearSame({ type: 'expense', amount: 5800, date: '2026-12-16', time: '00:02' }, [{ ...sms, time: '23:58' }]));
+});

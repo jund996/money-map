@@ -65,7 +65,15 @@ const REL = '(?:지금|방금|\\d{1,2}\\s*분\\s*전|\\d{1,2}\\s*시간\\s*전|�
 const TIME_ONLY = new RegExp(`^${REL}$`);
 const HEAD = new RegExp(`^([^,/원\\s][^,/원]{0,23}?)\\s+(${REL})$`);
 const RELATIVE = /(지금|방금|분\s*전|시간\s*전)$/;
-const SHOT_MARK = /^\s*가계부\s*캡처\s*$/m;
+// The shortcut's first line: "가계부캡처" or "가계부알림", optionally with the time it ran, "2026-12-16 21:01".
+const SHOT_MARK = /^\s*가계부\s*(?:캡처|알림)(?:\s+(\d{4})[-.\/]\s?(\d{1,2})[-.\/]\s?(\d{1,2})\.?\s+(\d{1,2}):(\d{2}))?\s*$/m;
+
+/** When the shortcut ran, if it wrote it down. */
+function markTime(text) {
+  const m = String(text || '').match(SHOT_MARK);
+  if (!m || !m[1]) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+}
 const SCREEN_NOISE = /^(\d{1,2}:\d{2}|[\d\s%.]+|5G|LTE|4G|SOS|Wi-?Fi|알림\s*센터|알림|지우기|모두\s*지우기|더\s*보기|옵션|열기|보기|닫기|읽음|답장|공유|삭제|간략히\s*보기|\d+개의?\s*알림.*|\d{1,2}월\s*\d{1,2}일.*|잠금.*|밀어서.*|손전등|카메라|.*요일)$/;
 export const MONEY_WORD = /(승인|결제|입금|출금|이체|보냈|받았|송금|사용|취소|환불|충전|인출|지급|들어왔|나갔)/;
 const APP_NAME = /(토스|뱅크|은행|카드|페이|pay|증권|sol|kb|신한|우리|하나|농협|nh|카카오|미래에셋|국민|삼성|현대|롯데|bc|씨티|ibk|기업|새마을|우체국|메시지|wallet|지갑)/i;
@@ -102,10 +110,14 @@ export function whenOf(tok, now = new Date()) {
 
 /** Notification screenshot text -> one block per notification that names an amount. */
 export function notifBlocks(text, now = new Date()) {
+  // "지금" and "5분 전" count back from when the shortcut ran, not from when the text is read.
+  const ran = markTime(text);
+  if (ran) now = ran;
   const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.trim())
     .filter((l) => l && !SHOT_MARK.test(l) && !/^-{3,}$/.test(l) && !SCREEN_NOISE.test(l));
   const blocks = [];
-  let cur = { lines: [], at: null, head: false };
+  const base = ran ? whenOf('지금', ran) : null;
+  let cur = { lines: [], at: base, head: false };
   const open = (app, tok) => {
     if (cur.lines.length) blocks.push(cur);
     cur = { lines: app ? [app] : [], at: whenOf(tok, now), head: true };
@@ -124,7 +136,7 @@ export function notifBlocks(text, now = new Date()) {
   }
   if (cur.lines.length) blocks.push(cur);
   // With no headers found, fall back to blank lines and [Web발신] like a pasted message.
-  const list = blocks.some((b) => b.head) ? blocks : splitMessages(lines.join('\n')).map((t) => ({ lines: t.split('\n'), at: null }));
+  const list = blocks.some((b) => b.head) ? blocks : splitMessages(lines.join('\n')).map((t) => ({ lines: t.split('\n'), at: base }));
   return list.map((b) => ({ text: b.lines.join('\n'), at: b.at }))
     .filter((b) => HAS_WON.test(b.text) && MONEY_WORD.test(b.text));
 }
@@ -254,3 +266,23 @@ export function learnMerchants(tx) {
   return best;
 }
 
+
+const minutesOf = (date, time) => {
+  const [y, m, d] = date.split('-').map(Number);
+  const [h, mi] = String(time || '12:00').split(':').map(Number);
+  return Date.UTC(y, m - 1, d, h, mi) / 60000;
+};
+
+/**
+ * The same payment often comes twice: as a card text message and as the bank app's notification.
+ * Finds an entry with the same kind and amount within a few minutes of this draft.
+ */
+export function nearSame(d, list, minutes = 10) {
+  if (!d || !d.date || !d.time) return null;
+  const at = minutesOf(d.date, d.time);
+  for (const e of list) {
+    if (!e || e.type !== d.type || Number(e.amount) !== Number(d.amount) || !e.date || !e.time) continue;
+    if (Math.abs(minutesOf(e.date, e.time) - at) <= minutes) return e;
+  }
+  return null;
+}

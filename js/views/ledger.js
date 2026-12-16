@@ -3,7 +3,7 @@ import * as store from '../store.js';
 import { state, derived, assetName, catName, realOn, realOut, viewTx } from '../store.js';
 import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
 import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
-import { parseQuick, parseSms, readMessages, learnSms, learnMerchants } from '../parse.js';
+import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame } from '../parse.js';
 import { esc, icon, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows } from './common.js';
 import { openEntry, defaultAssetId, assetOptions } from './entry.js';
@@ -284,17 +284,26 @@ export function openSms(ui, start = null) {
       const c = smsContext();
       const all = readMessages(text, c.now).map((m) => parseSms(m.text, { ...c, at: m.at })).filter(Boolean);
       const batch = new Set();
+      const kept = [];
+      const near = (d) => {
+        const day = new Set([addDays(d.date, -1), d.date, addDays(d.date, 1)]);
+        return nearSame(d, kept) || nearSame(d, state.tx.filter((e) => day.has(e.date)));
+      };
       drafts = all.map((d) => {
         const k = smsKey(d.sms);
-        // The same notification can show up in two captures.
-        const dup = c.seen.has(k) || batch.has(k);
+        // The same notification can show up in two captures,
+        // and the same payment can come as a text message and as an app notification.
+        const same = c.seen.has(k) || batch.has(k);
+        const like = !same && near(d);
+        const dup = same || !!like;
         batch.add(k);
-        return { ...d, assetId: d.assetId || defaultAssetId(), keep: !dup, dup };
+        if (!dup) kept.push(d);
+        return { ...d, assetId: d.assetId || defaultAssetId(), keep: !dup, dup, like: !!like };
       });
       if (!drafts.length) return toast('결제·이체 내용을 찾지 못했어요. 문자를 그대로 복사했는지, 캡처에 알림이 보였는지 봐 주세요', 3000);
       if (fromFileList) drafts.reverse();
       if (direct && drafts.length === 1 && !drafts[0].dup) {
-        const { keep, dup, ...rest } = drafts[0];
+        const { keep, dup, like, ...rest } = drafts[0];
         close();
         openEntry(rest);
         return;
@@ -302,11 +311,12 @@ export function openSms(ui, start = null) {
       drawList();
     };
     const drawList = () => {
-      const dups = drafts.filter((d) => d.dup).length;
-      body.innerHTML = `<div class="form"><p class="note">읽은 내용을 확인하고 저장하세요. 분류와 내용은 예전 기록을 보고 채웠어요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}</p>
+      const dups = drafts.filter((d) => d.dup && !d.like).length;
+      const likes = drafts.filter((d) => d.like).length;
+      body.innerHTML = `<div class="form"><p class="note">읽은 내용을 확인하고 저장하세요. 분류와 내용은 예전 기록을 보고 채웠어요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}${likes ? ` 같은 금액이 10분 안에 이미 있는 ${likes}건도 빼 두었어요. 문자와 알림으로 두 번 온 것 같아요. 따로 쓴 거라면 체크해 주세요.` : ''}</p>
         ${drafts.map((d, i) => `<div class="card" style="margin:0 0 8px">
           <div class="li"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-keep="${i}" ${d.keep ? 'checked' : ''}>
-            <div class="l"><b>${esc(d.content || '(가게 이름 없음)')}</b><div class="s">${d.date} ${d.time} · ${esc(catName(d.categoryId))}${d.dup ? ' · 이미 적은 문자' : ''}</div></div></label>
+            <div class="l"><b>${esc(d.content || '(가게 이름 없음)')}</b><div class="s">${d.date} ${d.time} · ${esc(catName(d.categoryId))}${d.like ? ' · 같은 금액이 이미 있어요' : d.dup ? ' · 이미 적은 문자' : ''}</div></div></label>
             <div class="r num ${d.type === 'income' ? 'inc' : 'exp'}">${won(d.amount)}</div></div>
           <div class="field" style="border-top:1px solid var(--line)"><label>자산</label><select data-asset="${i}">${assetOptions(d.assetId)}</select></div>
           <div class="li" data-edit="${i}" style="justify-content:center;color:var(--accent);font-size:14px">자세히 고치기</div>
@@ -318,7 +328,7 @@ export function openSms(ui, start = null) {
       body.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => {
         const d = drafts[b.dataset.edit];
         drafts.splice(Number(b.dataset.edit), 1);
-        const { keep, dup, ...rest } = d;
+        const { keep, dup, like, ...rest } = d;
         if (!drafts.length) close(); else drawList();
         openEntry(rest);
       });
@@ -326,7 +336,7 @@ export function openSms(ui, start = null) {
       body.querySelector('[data-saveall]').onclick = async () => {
         const keep = drafts.filter((d) => d.keep);
         for (const d of keep) {
-          const { keep: _, dup: __, ...rest } = d;
+          const { keep: _, dup: __, like: ___, ...rest } = d;
           if (!rest.categoryId) delete rest.categoryId;
           await store.saveTx(rest);
         }

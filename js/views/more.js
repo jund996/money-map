@@ -9,7 +9,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 
 export function render(ui) {
   const s = state.settings;
@@ -401,15 +401,27 @@ function smsSetup() {
           2. 동작을 차례로 넣으세요.<br>
           &nbsp;&nbsp;① <b>스크린샷 찍기</b><br>
           &nbsp;&nbsp;② <b>이미지에서 텍스트 추출</b>: 입력은 스크린샷<br>
-          &nbsp;&nbsp;③ <b>텍스트</b>: 첫 줄에 <b>가계부캡처</b>, 둘째 줄에 <b>추출된 텍스트</b>, 셋째 줄에 <b>---</b><br>
+          &nbsp;&nbsp;③ <b>텍스트</b>: 첫 줄에 <b>가계부캡처</b>와 <b>현재 날짜</b>(날짜 형식은 사용자 지정 <b>yyyy-MM-dd HH:mm</b>), 둘째 줄에 <b>추출된 텍스트</b>, 셋째 줄에 <b>---</b><br>
           &nbsp;&nbsp;④ <b>텍스트 파일에 추가</b>: 파일 경로 <b>가계부문자.txt</b>, 내용은 위 텍스트<br>
           &nbsp;&nbsp;⑤ <b>클립보드에 복사</b>: 위 텍스트<br>
           &nbsp;&nbsp;⑥ (있으면 편해요) <b>알림 보기</b>: "가계부에 담았어요"<br>
           3. 설정 → 손쉬운 사용 → 터치 → <b>뒷면 탭</b> → <b>이중 탭</b>에서 <b>가계부 캡처</b>를 고르세요. 동작 버튼이 있는 아이폰은 동작 버튼에 넣어도 돼요.<br>
           4. 알림이 지나갔으면 화면 위에서 알림 센터를 내린 채로 두드려도 돼요. 여러 알림이 한 번에 읽히고, 이미 적은 알림은 알아서 빼 드려요.
         </div></div>
+        <div class="card" style="margin:0 0 8px"><h3>앱 알림 자동으로 모으기 (iOS 27 이상)</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
+          iOS 27부터는 카드·은행 앱 알림이 오면 단축어가 저절로 돌아요. 두드릴 필요가 없어요.<br>
+          1. 단축어 앱 <b>자동화</b> 탭에서 <b>+</b>를 누르고 <b>알림</b>을 고르세요.<br>
+          2. <b>앱</b>에서 토스, 현대카드처럼 결제·이체 알림을 보내는 앱을 고르세요. <b>메시지</b>에 <b>원</b>이 들어 있을 때로 걸러 두면 광고 알림이 덜 걸려요. <b>즉시 실행</b>을 고르세요.<br>
+          3. <b>새로운 빈 단축어</b>에 동작을 넣으세요.<br>
+          &nbsp;&nbsp;① <b>텍스트</b>: 첫 줄에 <b>가계부알림</b>과 <b>현재 날짜</b>(형식 yyyy-MM-dd HH:mm), 둘째 줄에 <b>단축어 입력</b>, 셋째 줄에 <b>---</b><br>
+          &nbsp;&nbsp;② <b>텍스트 파일에 추가</b>: 파일 경로 <b>가계부문자.txt</b>, 내용은 위 텍스트<br>
+          &nbsp;&nbsp;③ (고르기) <b>클립보드에 복사</b>: 넣으면 앱에서 붙여넣기 한 번으로 바로 들어가요. 그 대신 그때 복사해 둔 다른 글은 지워져요.<br>
+          4. 앱을 한 번에 여러 개 고를 수 없으면 앱마다 하나씩 만드세요.<br>
+          5. 처음 한 번은 알림이 온 뒤 파일 앱에서 <b>가계부문자.txt</b>를 열어 알림 글이 들어왔는지 봐 주세요. 첫 줄만 있고 내용이 비어 있으면 ①의 <b>단축어 입력</b>을 눌러 <b>본문</b>이나 <b>메시지</b> 항목으로 바꿔 보세요.<br>
+          같은 결제가 문자와 알림으로 두 번 와도, 금액이 같고 10분 안이면 한 건만 넣어요.
+        </div></div>
         <div class="card" style="margin:0 0 8px"><h3>쓰는 법</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
-          방금 온 문자나 방금 캡처한 알림: 앱을 열고 위쪽 <b>붙여넣기</b>를 누르세요.<br>
+          방금 온 문자나 방금 담은 알림: 앱을 열고 위쪽 <b>붙여넣기</b>를 누르세요.<br>
           여러 개 한꺼번에: 가계부 화면 아래 말풍선 버튼 → <b>모아둔 문자 파일 불러오기</b> → iCloud Drive의 단축어 폴더에서 <b>가계부문자.txt</b>를 고르세요. 이미 적은 문자는 알아서 빼 드려요.
         </div></div>
         <p class="note">시험해 볼 것: 단축어에 <b>URL 열기</b> 동작으로 <b>webapp://${esc(host)}</b> 를 넣으면 홈 화면 앱이 바로 열릴 수도 있어요. 사파리가 열리면 그 동작은 빼 주세요. 사파리와 홈 화면 앱은 데이터를 따로 저장해서, 사파리에서 입력한 내용은 이 앱에 들어오지 않아요.</p>
