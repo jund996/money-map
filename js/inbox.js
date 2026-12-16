@@ -53,7 +53,7 @@ export async function fetchInbox(conf) {
   const res = await api(conf, '/issues?state=open&per_page=100&sort=created&direction=asc');
   if (!res.ok) throw new InboxError(res.status);
   const list = (await res.json()).filter((i) => !i.pull_request);
-  return list.map((i) => ({ number: i.number, text: issueText(i) }));
+  return list.map((i) => ({ number: i.number, text: issueText(i), at: Date.parse(i.created_at) || 0 }));
 }
 
 /** Mark notifications as read by closing their issues. */

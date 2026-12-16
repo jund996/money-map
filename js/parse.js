@@ -20,22 +20,59 @@ export function parseQuick(text) {
 
 const NOISE = /(누적|잔액|한도|포인트|이용가능|남은|결제예정|청구)/;
 
+// An account named with its last digits, like 입출금통장(1234), tells which account a bank notification is about.
+const ACCT = /([가-힣A-Za-z][가-힣A-Za-z ]{0,11}?)\s*\((\d{3,4})\)/;
+
 function smsSignature(text) {
-  const lines = String(text).replace(/\[Web발신\]/g, '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const body = String(text).replace(/\[Web발신\]/g, '');
+  const a = body.match(ACCT);
+  if (a) return 'acct:' + a[1].replace(/\s/g, '') + a[2];
+  const lines = body.split(/\n+/).map((l) => l.trim()).filter(Boolean);
   const first = lines.find((l) => /[가-힣A-Za-z]/.test(l)) || '';
   return first.replace(/[\d*,.:/\-\s]/g, '').replace(/(승인|취소|일시불|할부|출금|입금|사용|결제|원).*$/, '').slice(0, 20);
+}
+
+/** Money coming in, read from a message or notification. */
+export function isIncoming(text) {
+  const body = String(text || '');
+  if (/취소|환불/.test(body)) return false;
+  const flow = body.replace(/입출금/g, '');
+  if (/님(?:이|께서)\s*[^\n]{0,30}보냈/.test(body)) return true;
+  return /입금|받았|들어왔/.test(flow) && !/출금|님에게|님께\s*[^\n]{0,20}보냈/.test(flow);
+}
+
+/** Words that mark a bank transfer rather than a card payment. */
+export const MOVE_WORD = /(보냈|받았|이체|송금|입금|출금|→|->)/;
+
+/** A name from a notification ("한*용" can be masked) against the user's own names. */
+export function isSelfName(name, selfNames = []) {
+  const n = String(name || '').replace(/\s/g, '');
+  if (!n || n.length < 2) return false;
+  return selfNames.some((s) => {
+    const t = String(s || '').replace(/\s/g, '');
+    if (!t || t.length !== n.length) return false;
+    return [...n].every((ch, i) => ch === '*' || ch === t[i]);
+  });
 }
 
 /** Learn which asset each kind of message belongs to, from past entries that came from messages. */
 export function learnSms(tx) {
   const m = new Map();
-  for (const e of tx) {
-    if (!e.sms || !e.assetId) continue;
-    const s = smsSignature(e.sms);
-    if (!s) continue;
+  const add = (text, assetId) => {
+    if (!text || !assetId) return;
+    const s = smsSignature(text);
+    if (!s) return;
     if (!m.has(s)) m.set(s, new Map());
     const c = m.get(s);
-    c.set(e.assetId, (c.get(e.assetId) || 0) + 1);
+    c.set(assetId, (c.get(assetId) || 0) + 1);
+  };
+  for (const e of tx) {
+    if (!e.sms) continue;
+    // A transfer that came from a deposit notification belongs to the account the money went into.
+    if (e.type === 'transfer') {
+      add(e.sms, isIncoming(e.sms) ? e.toAssetId : e.assetId);
+      add(e.sms2, isIncoming(e.sms2) ? e.toAssetId : e.assetId);
+    } else add(e.sms, e.assetId);
   }
   const best = new Map();
   for (const [s, c] of m) best.set(s, [...c.entries()].sort((a, b) => b[1] - a[1])[0][0]);
@@ -196,10 +233,8 @@ export function parseSms(text, ctx = {}) {
   if (!Number.isFinite(amount) || amount <= 0) return null;
 
   const cancel = /취소|환불/.test(body);
-  const flow = body.replace(/입출금/g, '');
-  const sentToMe = /님(?:이|께서)\s*[^\n]{0,30}보냈/.test(body);
-  const income = !cancel && (sentToMe || (/입금|받았|들어왔/.test(flow) && !/출금|님에게|님께\s*[^\n]{0,20}보냈/.test(flow)));
-  const type = income ? 'income' : 'expense';
+  const income = isIncoming(body);
+  let type = income ? 'income' : 'expense';
 
   const now = ctx.now || new Date();
   const at = ctx.at || null;
@@ -240,13 +275,22 @@ export function parseSms(text, ctx = {}) {
     }
   }
 
+  // Money moved between the user's own accounts: a transfer, with the other account guessed from past transfers.
+  if (!cancel && MOVE_WORD.test(body) && isSelfName(merchant, ctx.selfNames)) {
+    const dir = income ? 'in' : 'out';
+    const partner = ctx.partner ? ctx.partner(dir, assetId) : null;
+    return { type: 'transfer', amount, date, time, content: merchant,
+      assetId: dir === 'out' ? assetId : partner, toAssetId: dir === 'in' ? assetId : partner,
+      categoryId: null, sms: raw, dir };
+  }
+
   let categoryId = null;
   let content = merchant;
   const known = ctx.merchants && merchant ? ctx.merchants.get(type + '|' + normKey(merchant)) : null;
   if (known) { content = known.content || merchant; categoryId = known.categoryId || null; }
   if (!categoryId && ctx.learned && content) categoryId = ctx.learned.get(type + '|' + normKey(content)) || null;
 
-  return { type, amount: cancel ? -amount : amount, date, time, content, assetId, categoryId, sms: raw };
+  return { type, amount: cancel ? -amount : amount, date, time, content, assetId, categoryId, sms: raw, dir: income ? 'in' : 'out' };
 }
 
 /**

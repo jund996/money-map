@@ -135,6 +135,11 @@ async function checkInbox() {
   try {
     const items = await fetchInbox(conf);
     if (!items.length || document.querySelector('.sheet-bg')) return;
+    // A transfer between own accounts sends two notifications a few seconds apart.
+    // Wait for the second one so both become a single transfer.
+    const newest = Math.max(...items.map((i) => i.at || 0));
+    const age = Date.now() - newest;
+    if (age < 15000 && age > -60000) { setTimeout(checkInbox, Math.min(16000, 15500 - age)); return; }
     const nums = items.map((i) => i.number);
     const done = () => closeIssues(conf, nums);
     ledger.autoImport(ui, items.map((i) => i.text).join('\n'), { onSaved: done, onNone: done });
@@ -145,6 +150,10 @@ async function checkInbox() {
   }
 }
 window.addEventListener('online', () => checkInbox());
+window.addEventListener('focus', () => checkInbox());
+window.addEventListener('pageshow', () => checkInbox());
+// While the app stays open, look for new notifications every 20 seconds.
+setInterval(() => { if (document.visibilityState === 'visible') checkInbox(); }, 20000);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // When a new version takes over, reload once so the screen uses the new files.

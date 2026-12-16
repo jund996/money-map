@@ -10,7 +10,7 @@ import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 import { inboxConf, setInbox, defaultRepo, testInbox } from '../inbox.js';
 
-export const APP_VERSION = '0.10.0';
+export const APP_VERSION = '0.11.0';
 
 export function render(ui) {
   const s = state.settings;
@@ -390,6 +390,8 @@ function inboxCard() {
       <div class="field"><label>저장소</label><input data-inbox-repo value="${esc(repo)}" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
       <div class="field"><label>토큰</label><input data-inbox-token type="password" placeholder="${conf ? '바꿀 때만 넣으세요' : 'github_pat_로 시작'}" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
     </div>
+    <div class="fields"><div class="field"><label>내 이름</label><input data-self value="${esc((state.settings.selfNames || []).join(', '))}" placeholder="예: 홍길동"></div></div>
+    <p class="note" style="margin:2px 0 0">알림에 내 이름이 보내거나 받은 사람으로 나오면 내 통장끼리 옮긴 걸로 보고 이체로 골라 둬요. 이체로 저장한 이름도 알아서 더해져요.</p>
     <p class="note" data-inbox-msg style="min-height:1.2em"></p>
     <button class="btn" data-inbox-save>${conf ? '다시 확인하고 저장' : '연결하기'}</button>
     ${conf ? '<button class="btn ghost" data-inbox-off>연결 끊기</button>' : ''}
@@ -471,6 +473,11 @@ function smsSetup() {
         setInbox(conf);
         toast('알림 받는 곳을 연결했어요');
         draw();
+      });
+      body.querySelector('[data-self]')?.addEventListener('change', async (ev) => {
+        const names = [...new Set(ev.target.value.split(/[,\s]+/).map((n) => n.trim()).filter((n) => n.length >= 2))];
+        await store.saveSettings({ selfNames: names });
+        toast('이름을 저장했어요');
       });
       body.querySelector('[data-inbox-off]')?.addEventListener('click', () => { setInbox(null); toast('연결을 끊었어요'); draw(); });
     };

@@ -1,9 +1,9 @@
 // 가계부 tab: daily list, calendar, months of the year, summary. Plus quick entry and text-message paste.
 import * as store from '../store.js';
-import { state, derived, assetName, catName, realOn, realOut, viewTx } from '../store.js';
+import { state, derived, assetName, catName, realOn, realOut, viewTx, sortedCategories } from '../store.js';
 import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
 import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
-import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame } from '../parse.js';
+import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame, MOVE_WORD } from '../parse.js';
 import { esc, icon, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows } from './common.js';
 import { openEntry, defaultAssetId, assetOptions } from './entry.js';
@@ -240,9 +240,100 @@ function smsContext() {
   // Learning from ~10k past messages takes a moment, so keep it until the data changes.
   const key = state.tx.length;
   if (!merchantCache || merchantCache.key !== key) {
-    merchantCache = { key, smsMap: learnSms(state.tx), merchants: learnMerchants(state.tx), seen: new Set(state.tx.filter((e) => e.sms).map((e) => smsKey(e.sms))) };
+    const seen = new Set();
+    for (const e of state.tx) { if (e.sms) seen.add(smsKey(e.sms)); if (e.sms2) seen.add(smsKey(e.sms2)); }
+    merchantCache = { key, smsMap: learnSms(state.tx), merchants: learnMerchants(state.tx), seen };
   }
-  return { assets: state.assets, smsMap: merchantCache.smsMap, merchants: merchantCache.merchants, learned: derived().learned, now: new Date(), seen: merchantCache.seen };
+  return { assets: state.assets, smsMap: merchantCache.smsMap, merchants: merchantCache.merchants, learned: derived().learned, now: new Date(), seen: merchantCache.seen,
+    selfNames: state.settings.selfNames || [], partner: partnerAsset };
+}
+
+/** The account on the other side of a transfer, from the latest transfer that used this account. */
+function partnerAsset(dir, assetId) {
+  if (!assetId) return null;
+  let best = null;
+  for (const e of state.tx) {
+    if (e.type !== 'transfer') continue;
+    const hit = dir === 'in' ? e.toAssetId === assetId && e.assetId : e.assetId === assetId && e.toAssetId;
+    if (hit && (!best || (e.ts || 0) > (best.ts || 0))) best = e;
+  }
+  if (!best) return null;
+  return dir === 'in' ? best.assetId : best.toAssetId;
+}
+
+const minuteOf = (d) => {
+  const [y, mo, da] = d.date.split('-').map(Number);
+  const [h, mi] = String(d.time || '12:00').split(':').map(Number);
+  return Date.UTC(y, mo - 1, da, h, mi) / 60000;
+};
+const within = (a, b, m = 10) => Math.abs(minuteOf(a) - minuteOf(b)) <= m;
+// A bank movement, not a card payment: only these can be half of a transfer between own accounts.
+const moveLike = (text) => MOVE_WORD.test(text || '') && !/승인|결제/.test(text || '');
+
+/** Money out of one account and the same amount into another within minutes: one transfer. */
+function pairTransfers(drafts) {
+  const out = [];
+  const used = new Set();
+  for (const d of drafts) {
+    if (used.has(d)) continue;
+    // Both notifications already read as transfers (own name on each): fill in the other account from the second.
+    if (d.type === 'transfer' && !d.dup && d.dir) {
+      const o = drafts.find((x) => x !== d && !used.has(x) && x.type === 'transfer' && x.like && x.dir && x.dir !== d.dir
+        && Math.abs(x.amount) === Math.abs(d.amount) && within(x, d));
+      if (o) {
+        used.add(o);
+        out.push(d.dir === 'out' ? { ...d, toAssetId: o.toAssetId || d.toAssetId, sms2: o.sms } : { ...d, assetId: o.assetId || d.assetId, sms2: o.sms });
+        continue;
+      }
+    }
+    if (d.dup || d.type === 'transfer' || !moveLike(d.sms)) { out.push(d); continue; }
+    const other = drafts.find((o) => o !== d && !used.has(o) && !o.dup && o.type !== 'transfer' && o.type !== d.type
+      && Math.abs(o.amount) === Math.abs(d.amount) && moveLike(o.sms) && within(o, d));
+    if (!other) { out.push(d); continue; }
+    used.add(other);
+    const [outD, inD] = d.type === 'expense' ? [d, other] : [other, d];
+    out.push({ ...outD, type: 'transfer', categoryId: null, assetId: outD.assetId, toAssetId: inD.assetId,
+      content: inD.content || outD.content, sms: outD.sms, sms2: inD.sms, keep: true, auto: '두 알림을 이체 한 건으로 합쳤어요' });
+  }
+  return out;
+}
+
+/** A new notification whose other half is already in the ledger: turn that entry into a transfer. */
+function pairWithSaved(d) {
+  if (d.dup || d.type === 'transfer' || !moveLike(d.sms)) return d;
+  const day = new Set([addDays(d.date, -1), d.date, addDays(d.date, 1)]);
+  const want = d.type === 'income' ? 'expense' : 'income';
+  const old = state.tx.find((e) => e.type === want && e.sms && !e.sms2 && day.has(e.date)
+    && Math.abs(e.amount) === Math.abs(d.amount) && moveLike(e.sms) && within(e, d));
+  if (!old) return d;
+  const [from, to] = d.type === 'income' ? [old.assetId, d.assetId] : [d.assetId, old.assetId];
+  return { ...d, type: 'transfer', categoryId: null, assetId: from, toAssetId: to, date: old.date, time: old.time,
+    content: d.type === 'income' ? d.content || old.content : old.content || d.content,
+    sms: d.type === 'income' ? old.sms : d.sms, sms2: d.type === 'income' ? d.sms : old.sms,
+    replaceId: old.id, keep: true, auto: '이미 적은 내역과 합쳐 이체로 바꿔요' };
+}
+
+/** A draft as an entry: drop the list's own marks and the fields that don't fit its kind. */
+function clean(d) {
+  const { keep, dup, like, dir, auto, replaceId, ...rest } = d;
+  if (rest.type === 'transfer') delete rest.categoryId;
+  else { delete rest.toAssetId; delete rest.sms2; }
+  if (!rest.categoryId) delete rest.categoryId;
+  if (!rest.toAssetId) delete rest.toAssetId;
+  if (!rest.sms2) delete rest.sms2;
+  return rest;
+}
+
+/** Names seen on transfers the user saved are their own names, for spotting the next one. */
+async function learnSelfNames(saved) {
+  const names = new Set(state.settings.selfNames || []);
+  const before = names.size;
+  for (const d of saved) {
+    if (d.type !== 'transfer') continue;
+    const n = String(d.content || '').replace(/\s/g, '');
+    if (/^[가-힣]{2,4}$/.test(n)) names.add(n);
+  }
+  if (names.size !== before) await store.saveSettings({ selfNames: [...names] });
 }
 
 function smsKey(t) { return String(t).replace(/\[Web발신\]/g, '').replace(/\s+/g, ''); }
@@ -257,7 +348,7 @@ function buildDrafts(text) {
     const day = new Set([addDays(d.date, -1), d.date, addDays(d.date, 1)]);
     return nearSame(d, kept) || nearSame(d, state.tx.filter((e) => day.has(e.date)));
   };
-  return all.map((d) => {
+  const drafts = all.map((d) => {
     const k = smsKey(d.sms);
     // The same notification can show up in two captures,
     // and the same payment can come as a text message and as an app notification.
@@ -266,8 +357,9 @@ function buildDrafts(text) {
     const dup = same || !!like;
     batch.add(k);
     if (!dup) kept.push(d);
-    return { ...d, assetId: d.assetId || defaultAssetId(), keep: !dup, dup, like: !!like };
+    return { ...d, assetId: d.type === 'transfer' ? d.assetId : d.assetId || defaultAssetId(), keep: !dup, dup, like: !!like };
   });
+  return pairTransfers(drafts).map(pairWithSaved);
 }
 
 /**
@@ -319,43 +411,80 @@ export function openSms(ui, start = null, opts = {}) {
       if (!drafts.length) return toast('결제·이체 내용을 찾지 못했어요. 문자를 그대로 복사했는지, 캡처에 알림이 보였는지 봐 주세요', 3000);
       if (fromFileList) drafts.reverse();
       if (direct && drafts.length === 1 && !drafts[0].dup) {
-        const { keep, dup, like, ...rest } = drafts[0];
         close();
-        openEntry(rest);
+        openEntry(clean(drafts[0]));
         return;
       }
       drawList();
     };
+    const catOptions = (type, selected) => {
+      const list = sortedCategories(type).filter((c) => !c.hidden || c.id === selected);
+      return `<option value="">미분류</option>` + list.map((c) => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    };
+    // Changing the kind keeps the account the notification was about on the right side.
+    const setType = (d, type) => {
+      if (d.type === type) return;
+      const own = d.dir === 'in' ? (d.type === 'transfer' ? d.toAssetId : d.assetId) : d.assetId;
+      if (type === 'transfer') {
+        if (d.dir === 'in') { d.toAssetId = own; d.assetId = partnerAsset('in', own); }
+        else { d.assetId = own; d.toAssetId = partnerAsset('out', own); }
+        d.categoryId = null;
+      } else {
+        d.assetId = own || d.assetId || defaultAssetId();
+        d.toAssetId = undefined;
+        d.categoryId = derived().learned.get(type + '|' + normKeyLocal(d.content || '')) || null;
+      }
+      d.type = type;
+    };
     const drawList = () => {
       const dups = drafts.filter((d) => d.dup && !d.like).length;
       const likes = drafts.filter((d) => d.like).length;
-      body.innerHTML = `<div class="form"><p class="note">${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}읽은 내용을 확인하고 저장하세요. 분류와 내용은 예전 기록을 보고 채웠어요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}${likes ? ` 같은 금액이 10분 안에 이미 있는 ${likes}건도 빼 두었어요. 문자와 알림으로 두 번 온 것 같아요. 따로 쓴 거라면 체크해 주세요.` : ''}</p>
-        ${drafts.map((d, i) => `<div class="card" style="margin:0 0 8px">
+      body.innerHTML = `<div class="form"><p class="note">${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}종류와 자산을 알림 내용으로 골라 두었어요. 맞는지 보고 저장하세요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}${likes ? ` 같은 금액이 10분 안에 이미 있는 ${likes}건도 빼 두었어요. 문자와 알림으로 두 번 온 것 같아요. 따로 쓴 거라면 체크해 주세요.` : ''}</p>
+        ${drafts.map((d, i) => `<div class="card draft-card" style="margin:0 0 8px">
           <div class="li"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-keep="${i}" ${d.keep ? 'checked' : ''}>
-            <div class="l"><b>${esc(d.content || '(가게 이름 없음)')}</b><div class="s">${d.date} ${d.time} · ${esc(catName(d.categoryId))}${d.like ? ' · 같은 금액이 이미 있어요' : d.dup ? ' · 이미 적은 문자' : ''}</div></div></label>
-            <div class="r num ${d.type === 'income' ? 'inc' : 'exp'}">${won(d.amount)}</div></div>
-          <div class="field" style="border-top:1px solid var(--line)"><label>자산</label><select data-asset="${i}">${assetOptions(d.assetId)}</select></div>
+            <div class="l"><b>${esc(d.content || (d.type === 'transfer' ? '내 통장끼리 이체' : '(가게 이름 없음)'))}</b><div class="s">${d.date} ${d.time}${d.like ? ' · 같은 금액이 이미 있어요' : d.dup ? ' · 이미 적은 문자' : d.auto ? ' · ' + esc(d.auto) : ''}</div></div></label>
+            <div class="r num ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${won(d.amount)}</div></div>
+          <div class="typeseg outline" style="margin:0 12px 6px">${[['income', '수입'], ['expense', '지출'], ['transfer', '이체']].map(([k, l]) => `<button type="button" class="${k} ${d.type === k ? 'on' : ''}" data-dtype="${i}" data-v="${k}">${l}</button>`).join('')}</div>
+          ${d.type === 'transfer'
+            ? `<div class="field" style="border-top:1px solid var(--line)"><label>보낸 자산</label><select data-from="${i}">${assetOptions(d.assetId, { allowEmpty: true, emptyLabel: '고르세요' })}</select></div>
+               <div class="field" style="border-top:1px solid var(--line)"><label>받은 자산</label><select data-to="${i}">${assetOptions(d.toAssetId, { allowEmpty: true, emptyLabel: '고르세요' })}</select></div>`
+            : `<div class="field" style="border-top:1px solid var(--line)"><label>자산</label><select data-asset="${i}">${assetOptions(d.assetId)}</select></div>
+               <div class="field" style="border-top:1px solid var(--line)"><label>분류</label><select data-cat="${i}">${catOptions(d.type, d.categoryId)}</select></div>`}
           <div class="li" data-edit="${i}" style="justify-content:center;color:var(--accent);font-size:14px">자세히 고치기</div>
         </div>`).join('')}
         <button class="btn" data-saveall>${drafts.filter((d) => d.keep).length}건 저장</button>
         <button class="btn ghost" data-back>다시 붙여넣기</button></div>`;
       body.querySelectorAll('[data-keep]').forEach((c) => c.onchange = () => { drafts[c.dataset.keep].keep = c.checked; drawList(); });
-      body.querySelectorAll('[data-asset]').forEach((s) => s.onchange = () => { drafts[s.dataset.asset].assetId = s.value; });
+      body.querySelectorAll('[data-dtype]').forEach((b) => b.onclick = () => { setType(drafts[b.dataset.dtype], b.dataset.v); drawList(); });
+      body.querySelectorAll('[data-asset]').forEach((x) => x.onchange = () => { drafts[x.dataset.asset].assetId = x.value; });
+      body.querySelectorAll('[data-from]').forEach((x) => x.onchange = () => { drafts[x.dataset.from].assetId = x.value || null; });
+      body.querySelectorAll('[data-to]').forEach((x) => x.onchange = () => { drafts[x.dataset.to].toAssetId = x.value || null; });
+      body.querySelectorAll('[data-cat]').forEach((x) => x.onchange = () => { drafts[x.dataset.cat].categoryId = x.value || null; });
       body.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => {
         const d = drafts[b.dataset.edit];
         drafts.splice(Number(b.dataset.edit), 1);
-        const { keep, dup, like, ...rest } = d;
         if (!drafts.length) close(); else drawList();
-        openEntry(rest);
+        openEntry(clean(d));
       });
       body.querySelector('[data-back]').onclick = drawInput;
       body.querySelector('[data-saveall]').onclick = async () => {
         const keep = drafts.filter((d) => d.keep);
+        const bad = keep.find((d) => d.type === 'transfer' && (!d.assetId || !d.toAssetId || d.assetId === d.toAssetId));
+        if (bad) return toast(bad.assetId && bad.assetId === bad.toAssetId ? '보낸 자산과 받은 자산이 같아요' : '이체의 보낸 자산과 받은 자산을 골라 주세요', 2500);
         for (const d of keep) {
-          const { keep: _, dup: __, like: ___, ...rest } = d;
-          if (!rest.categoryId) delete rest.categoryId;
+          const rest = clean(d);
+          if (d.replaceId) {
+            const old = state.tx.find((e) => e.id === d.replaceId);
+            if (old) {
+              const { categoryId: _c, real: _r, ...base } = old;
+              await store.saveTx({ ...base, type: 'transfer', assetId: rest.assetId, toAssetId: rest.toAssetId, content: rest.content || old.content, sms: rest.sms, sms2: rest.sms2 });
+              continue;
+            }
+          }
           await store.saveTx(rest);
         }
+        await learnSelfNames(keep);
+        merchantCache = null;
         close();
         opts.onSaved?.();
         toast(`${keep.length}건 저장했어요`);
