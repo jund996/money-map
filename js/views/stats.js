@@ -6,8 +6,9 @@ import { inRange, totals, categoryBreakdown, byDay, normKey } from '../calc.js';
 import { esc, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, donut, PALETTE, dayGroupHtml, realBar } from './common.js';
 import { icon } from '../ui.js';
+import { trendView, editGroups } from './trend.js';
 
-const VIEWS = [['stats', '통계'], ['content', '내용']];
+const VIEWS = [['stats', '통계'], ['content', '내용'], ['trend', '트렌드']];
 const UNITS = [['week', '주별'], ['month', '월별'], ['year', '연별'], ['range', '기간']];
 
 /** Monday of the week that holds date s. */
@@ -63,17 +64,22 @@ function navHtml(ui, r) {
 }
 
 export function render(ui) {
-  const range = statsRange(ui);
+  const trend = ui.statsView === 'trend';
+  // 트렌드 always covers the 12 months up to the chosen month.
+  const range = trend ? { unit: 'month', ...periodRange(ui.year, ui.month, state.settings.monthStartDay) } : statsRange(ui);
   const list = inRange(viewTx('stats'), range.start, range.end);
   let body;
-  if (ui.statsView === 'content') body = content(ui, list);
+  if (trend) body = trendView(ui);
+  else if (ui.statsView === 'content') body = content(ui, list);
   else body = stats(ui, list, range);
   const unitLabel = UNITS.find(([k]) => k === range.unit)[1];
-  const unitBtn = `<button class="dd" data-act="unitMenu" aria-label="기간 단위">${unitLabel}<span class="caret">${icon.down}</span></button>`;
+  const unitBtn = trend ? '' : `<button class="dd" data-act="unitMenu" aria-label="기간 단위">${unitLabel}<span class="caret">${icon.down}</span></button>`;
+  const sd = state.settings.monthStartDay;
+  const yStart = periodRange(...Object.values(shiftMonth(ui.year, ui.month, -11)), sd).start;
   const html = `<header class="topbar">
       <div class="topbar-row"><div class="seg" style="flex:1;margin:0">${VIEWS.map(([k, l]) => `<button class="${ui.statsView === k ? 'on' : ''}" data-act="sview" data-v="${k}">${l}</button>`).join('')}</div>${unitBtn}</div>
       ${navHtml(ui, range)}
-    </header>${realBar('stats', range, { week: '이 주', month: `${ui.month}월`, year: `${ui.year}년`, range: '이 기간' }[range.unit])}${body}`;
+    </header>${trend ? realBar('stats', { start: yStart, end: range.end }, '12달') : realBar('stats', range, { week: '이 주', month: `${ui.month}월`, year: `${ui.year}년`, range: '이 기간' }[range.unit])}${body}`;
   return { html, actions };
 }
 
@@ -210,6 +216,7 @@ const actions = {
   sview: (t, ui) => { ui.statsView = t.dataset.v; ui.rerender(); },
   stype: (t, ui) => { ui.statsType = t.dataset.t; ui.rerender(); },
   catDetail: (t, ui) => catDetail(ui, t.dataset.c),
+  editGroups: (t, ui) => editGroups(ui),
   unitMenu: (t, ui) => {
     const cur = statsRange(ui).unit;
     sheet('기간 단위', (body, close) => {
