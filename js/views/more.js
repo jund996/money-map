@@ -9,7 +9,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.9.0';
 
 export function render(ui) {
   const s = state.settings;
@@ -21,7 +21,7 @@ export function render(ui) {
       ${li('categories', '분류 관리', `지출 ${sortedCategories('expense').length}개 · 수입 ${sortedCategories('income').length}개`)}
       ${li('assetsManage', '자산·그룹 관리', `자산 ${state.assets.filter((a) => a.status !== 'archived').length}개`)}
       ${li('recurring', '반복 내역', state.recurring.length ? `${state.recurring.length}개` : '매달 같은 날 자동으로 넣기')}
-      ${li('smsSetup', '카드 문자 자동 입력', s.smsShortcut ? '켜짐 · 아이폰 단축어 연결' : '아이폰 단축어로 카드 문자 넘기기')}
+      ${li('smsSetup', '문자·알림 자동 입력', s.smsShortcut ? '켜짐 · 아이폰 단축어 연결' : '단축어로 카드 문자·이체 알림 넘기기')}
     </div>
     <div class="card"><h3>데이터 지키기</h3>
       ${li('backup', '백업 파일 만들기', `마지막 백업: ${last}`)}
@@ -378,12 +378,12 @@ async function resetAll() {
 }
 
 function smsSetup() {
-  sheet('카드 문자 자동 입력', (body) => {
+  sheet('문자·알림 자동 입력', (body) => {
     const host = location.host || '이 앱 주소';
     const draw = () => {
       const on = !!state.settings.smsShortcut;
       body.innerHTML = `<div class="form">
-        <p class="note">아이폰은 다른 앱이 문자를 읽지 못하게 막아 두어서, 단축어가 카드 문자를 대신 넘겨줘요. 카드 문자가 오면 단축어가 그 내용을 복사하고 파일에 모아 두고, 이 앱에서는 버튼 한 번으로 넣을 수 있어요.</p>
+        <p class="note">아이폰은 다른 앱이 문자나 알림을 읽지 못하게 막아 두어서, 단축어가 대신 넘겨줘요. 카드 문자가 오면 단축어가 그 내용을 복사하고 파일에 모아 두고, 이 앱에서는 버튼 한 번으로 넣을 수 있어요.</p>
         <button class="btn ${on ? 'ghost' : ''}" data-toggle>${on ? '끄기' : '켜기'}</button>
         <p class="note">켜 두면 앱을 열 때마다 가계부 화면 위에 "붙여넣기" 버튼이 보여요.</p>
         <div class="card" style="margin:4px 0 8px"><h3>단축어 설정 (한 번만)</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
@@ -395,8 +395,21 @@ function smsSetup() {
           &nbsp;&nbsp;③ <b>클립보드에 복사</b>: 메시지 내용<br>
           4. 저장하면 끝이에요. 동작 이름은 iOS 버전에 따라 조금 다를 수 있어요. 검색 칸에 "추가", "클립보드"를 쳐 보세요.
         </div></div>
+        <div class="card" style="margin:0 0 8px"><h3>알림 캡처로 넣기 (토스·은행 앱 알림)</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
+          이체·결제 알림이 떠 있을 때 휴대폰 뒷면을 두 번 두드리면, 화면 글자를 읽어 문자처럼 담아 둬요. 글자 읽기는 휴대폰 안에서만 하고, 캡처 사진은 사진첩에 남지 않아요.<br>
+          1. 단축어 앱 <b>단축어</b> 탭에서 <b>+</b>를 누르고 이름을 <b>가계부 캡처</b>로 정하세요.<br>
+          2. 동작을 차례로 넣으세요.<br>
+          &nbsp;&nbsp;① <b>스크린샷 찍기</b><br>
+          &nbsp;&nbsp;② <b>이미지에서 텍스트 추출</b>: 입력은 스크린샷<br>
+          &nbsp;&nbsp;③ <b>텍스트</b>: 첫 줄에 <b>가계부캡처</b>, 둘째 줄에 <b>추출된 텍스트</b>, 셋째 줄에 <b>---</b><br>
+          &nbsp;&nbsp;④ <b>텍스트 파일에 추가</b>: 파일 경로 <b>가계부문자.txt</b>, 내용은 위 텍스트<br>
+          &nbsp;&nbsp;⑤ <b>클립보드에 복사</b>: 위 텍스트<br>
+          &nbsp;&nbsp;⑥ (있으면 편해요) <b>알림 보기</b>: "가계부에 담았어요"<br>
+          3. 설정 → 손쉬운 사용 → 터치 → <b>뒷면 탭</b> → <b>이중 탭</b>에서 <b>가계부 캡처</b>를 고르세요. 동작 버튼이 있는 아이폰은 동작 버튼에 넣어도 돼요.<br>
+          4. 알림이 지나갔으면 화면 위에서 알림 센터를 내린 채로 두드려도 돼요. 여러 알림이 한 번에 읽히고, 이미 적은 알림은 알아서 빼 드려요.
+        </div></div>
         <div class="card" style="margin:0 0 8px"><h3>쓰는 법</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
-          방금 온 문자: 앱을 열고 위쪽 <b>붙여넣기</b>를 누르세요.<br>
+          방금 온 문자나 방금 캡처한 알림: 앱을 열고 위쪽 <b>붙여넣기</b>를 누르세요.<br>
           여러 개 한꺼번에: 가계부 화면 아래 말풍선 버튼 → <b>모아둔 문자 파일 불러오기</b> → iCloud Drive의 단축어 폴더에서 <b>가계부문자.txt</b>를 고르세요. 이미 적은 문자는 알아서 빼 드려요.
         </div></div>
         <p class="note">시험해 볼 것: 단축어에 <b>URL 열기</b> 동작으로 <b>webapp://${esc(host)}</b> 를 넣으면 홈 화면 앱이 바로 열릴 수도 있어요. 사파리가 열리면 그 동작은 빼 주세요. 사파리와 홈 화면 앱은 데이터를 따로 저장해서, 사파리에서 입력한 내용은 이 앱에 들어오지 않아요.</p>

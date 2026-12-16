@@ -3,7 +3,7 @@ import * as store from '../store.js';
 import { state, derived, assetName, catName, realOn, realOut, viewTx } from '../store.js';
 import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
 import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
-import { parseQuick, parseSms, splitMessages, learnSms, learnMerchants } from '../parse.js';
+import { parseQuick, parseSms, readMessages, learnSms, learnMerchants } from '../parse.js';
 import { esc, icon, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows } from './common.js';
 import { openEntry, defaultAssetId, assetOptions } from './entry.js';
@@ -37,7 +37,7 @@ export function render(ui) {
       ${periodNote(range)}
       <div class="seg">${VIEWS.map(([k, l]) => `<button class="${ui.ledgerView === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}</button>`).join('')}</div>
     </header>
-    ${ui.smsPrompt ? '<div class="banner"><span>카드 문자를 복사해 두셨나요?</span><span class="banner-acts"><button data-act="smsClip">붙여넣기</button><button class="banner-x" data-act="smsDismiss" aria-label="안내 닫기">×</button></span></div>' : ''}
+    ${ui.smsPrompt ? '<div class="banner"><span>카드 문자나 알림 캡처를 담아 두셨나요?</span><span class="banner-acts"><button data-act="smsClip">붙여넣기</button><button class="banner-x" data-act="smsDismiss" aria-label="안내 닫기">×</button></span></div>' : ''}
     ${backupBanner()}
     ${ui.ledgerView === 'monthly' ? '' : sumStrip(t)}
     ${ui.ledgerView === 'monthly' ? realBar('ledger', yearSpan(ui), `${ui.year}년`) : realBar('ledger', range, `${ui.month}월`)}
@@ -282,12 +282,16 @@ export function openSms(ui, start = null) {
     // direct: one new message goes straight to the entry form as a draft.
     const parse = (text, fromFileList = false, direct = false) => {
       const c = smsContext();
-      const all = splitMessages(text).map((m) => parseSms(m, c)).filter(Boolean);
+      const all = readMessages(text, c.now).map((m) => parseSms(m.text, { ...c, at: m.at })).filter(Boolean);
+      const batch = new Set();
       drafts = all.map((d) => {
-        const dup = c.seen.has(smsKey(d.sms));
+        const k = smsKey(d.sms);
+        // The same notification can show up in two captures.
+        const dup = c.seen.has(k) || batch.has(k);
+        batch.add(k);
         return { ...d, assetId: d.assetId || defaultAssetId(), keep: !dup, dup };
       });
-      if (!drafts.length) return toast('카드·은행 문자를 찾지 못했어요. 문자를 그대로 복사했는지 봐 주세요', 3000);
+      if (!drafts.length) return toast('결제·이체 내용을 찾지 못했어요. 문자를 그대로 복사했는지, 캡처에 알림이 보였는지 봐 주세요', 3000);
       if (fromFileList) drafts.reverse();
       if (direct && drafts.length === 1 && !drafts[0].dup) {
         const { keep, dup, ...rest } = drafts[0];

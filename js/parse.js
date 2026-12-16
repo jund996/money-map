@@ -1,5 +1,5 @@
 // Turning typed text and pasted bank/card text messages into draft entries.
-import { parseAmount, todayYmd, pad2 } from './util.js';
+import { parseAmount, pad2, ymd } from './util.js';
 import { normKey } from './calc.js';
 
 /**
@@ -57,6 +57,108 @@ export function splitMessages(text) {
   return parts;
 }
 
+// ---- Notification screenshots ----
+// The iPhone shortcut takes a screenshot, reads its text on the phone and passes it here.
+// That text holds the status bar, app names with "지금" or "5분 전", and often several notifications.
+
+const REL = '(?:지금|방금|\\d{1,2}\\s*분\\s*전|\\d{1,2}\\s*시간\\s*전|어제|오전\\s*\\d{1,2}:\\d{2}|오후\\s*\\d{1,2}:\\d{2})';
+const TIME_ONLY = new RegExp(`^${REL}$`);
+const HEAD = new RegExp(`^([^,/원\\s][^,/원]{0,23}?)\\s+(${REL})$`);
+const RELATIVE = /(지금|방금|분\s*전|시간\s*전)$/;
+const SHOT_MARK = /^\s*가계부\s*캡처\s*$/m;
+const SCREEN_NOISE = /^(\d{1,2}:\d{2}|[\d\s%.]+|5G|LTE|4G|SOS|Wi-?Fi|알림\s*센터|알림|지우기|모두\s*지우기|더\s*보기|옵션|열기|보기|닫기|읽음|답장|공유|삭제|간략히\s*보기|\d+개의?\s*알림.*|\d{1,2}월\s*\d{1,2}일.*|잠금.*|밀어서.*|손전등|카메라|.*요일)$/;
+export const MONEY_WORD = /(승인|결제|입금|출금|이체|보냈|받았|송금|사용|취소|환불|충전|인출|지급|들어왔|나갔)/;
+const APP_NAME = /(토스|뱅크|은행|카드|페이|pay|증권|sol|kb|신한|우리|하나|농협|nh|카카오|미래에셋|국민|삼성|현대|롯데|bc|씨티|ibk|기업|새마을|우체국|메시지|wallet|지갑)/i;
+const HAS_WON = /(\d[\d,.]*\s*원|₩\s*\d)/;
+
+/** Does this text come from a screenshot of notifications rather than a copied text message? */
+export function looksLikeShot(text) {
+  const t = String(text || '');
+  if (SHOT_MARK.test(t)) return true;
+  return t.split('\n').some((l) => {
+    const x = l.trim();
+    if (TIME_ONLY.test(x)) return RELATIVE.test(x);
+    const h = x.match(HEAD);
+    return !!h && RELATIVE.test(h[2]);
+  });
+}
+
+/** "5분 전", "오후 3:12", "어제" -> { date, time }, counted back from now. */
+export function whenOf(tok, now = new Date()) {
+  const t = String(tok || '').replace(/\s+/g, '');
+  const d = new Date(now);
+  let m;
+  if ((m = t.match(/^(\d+)분전$/))) d.setMinutes(d.getMinutes() - Number(m[1]));
+  else if ((m = t.match(/^(\d+)시간전$/))) d.setHours(d.getHours() - Number(m[1]));
+  else if (t === '어제') { d.setDate(d.getDate() - 1); return { date: ymd(d), time: null }; }
+  else if ((m = t.match(/^(오전|오후)(\d{1,2}):(\d{2})$/))) {
+    let h = Number(m[2]) % 12;
+    if (m[1] === '오후') h += 12;
+    d.setHours(h, Number(m[3]), 0, 0);
+    if (d > now) d.setDate(d.getDate() - 1);
+  }
+  return { date: ymd(d), time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}` };
+}
+
+/** Notification screenshot text -> one block per notification that names an amount. */
+export function notifBlocks(text, now = new Date()) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.trim())
+    .filter((l) => l && !SHOT_MARK.test(l) && !/^-{3,}$/.test(l) && !SCREEN_NOISE.test(l));
+  const blocks = [];
+  let cur = { lines: [], at: null, head: false };
+  const open = (app, tok) => {
+    if (cur.lines.length) blocks.push(cur);
+    cur = { lines: app ? [app] : [], at: whenOf(tok, now), head: true };
+  };
+  for (const l of lines) {
+    const h = !HAS_WON.test(l) && l.match(HEAD);
+    if (TIME_ONLY.test(l)) {
+      // The app name and the time can come out as two lines.
+      const last = cur.lines[cur.lines.length - 1];
+      const moveApp = last && !HAS_WON.test(last) && !MONEY_WORD.test(last) && !/\d{3,}/.test(last) && last.length <= 16
+        && (APP_NAME.test(last) || !HAS_WON.test(cur.lines.join('\n')));
+      if (moveApp) cur.lines.pop();
+      open(moveApp ? last : '', l);
+    } else if (h) open(h[1].trim(), h[2]);
+    else cur.lines.push(l);
+  }
+  if (cur.lines.length) blocks.push(cur);
+  // With no headers found, fall back to blank lines and [Web발신] like a pasted message.
+  const list = blocks.some((b) => b.head) ? blocks : splitMessages(lines.join('\n')).map((t) => ({ lines: t.split('\n'), at: null }));
+  return list.map((b) => ({ text: b.lines.join('\n'), at: b.at }))
+    .filter((b) => HAS_WON.test(b.text) && MONEY_WORD.test(b.text));
+}
+
+/** Any paste, text messages or screenshot text -> [{ text, at }]. */
+export function readMessages(text, now = new Date()) {
+  const t = String(text || '').replace(/\r/g, '').trim();
+  if (!t) return [];
+  const chunks = /^\s*-{3,}\s*$/m.test(t) ? t.split(/^\s*-{3,}\s*$/m).map((s) => s.trim()).filter(Boolean) : [t];
+  const out = [];
+  for (const c of chunks) {
+    if (looksLikeShot(c)) out.push(...notifBlocks(c, now));
+    else out.push(...splitMessages(c).map((m) => ({ text: m, at: null })));
+  }
+  return out;
+}
+
+// "홍길동님에게 보냈어요", "홍길동님이 보냈어요" -> 홍길동
+function transferName(body) {
+  let m = body.match(/([가-힣A-Za-z][가-힣A-Za-z0-9*·()]{0,15})\s*님\s*(?:에게|께서|께|이|으로부터|한테)/);
+  if (m) return m[1];
+  m = body.match(/(?:^|\n)\s*([^\n→>]{1,20}?)\s*(?:→|->|>)\s*([^\n]{1,30})/);
+  if (m) {
+    const mine = (s) => /^(내|나의|my)\s|통장|계좌|입출금|저축|\(\d+\)/i.test(s.trim());
+    if (mine(m[2]) && !mine(m[1])) return m[1].trim();
+    if (mine(m[1]) && !mine(m[2])) return m[2].trim();
+  }
+  m = body.match(/\|\s*([^\n|]{1,20})/);
+  if (m) return m[1].trim();
+  m = body.match(/([가-힣A-Za-z][^\n]{0,15}?)에서\s*[\d,]+\s*원/);
+  if (m) return m[1].trim();
+  return '';
+}
+
 /**
  * One card/bank message -> draft entry.
  * ctx: { assets, smsMap (from learnSms), learned (from learnCategories), now: Date }
@@ -69,9 +171,10 @@ export function parseSms(text, ctx = {}) {
 
   // First amount in won that is not a running total, balance or limit.
   let amount = NaN;
-  for (const m of body.matchAll(/(\d{1,3}(?:,\d{3})+|\d+)\s*원/g)) {
+  // Text read from a picture can show a comma as a dot or with a space after it.
+  for (const m of body.matchAll(/(?:₩\s*)?(\d{1,3}(?:[,.]\s?\d{3})+|\d+)\s*원|₩\s*(\d{1,3}(?:[,.]\s?\d{3})+|\d+)/g)) {
     if (NOISE.test(body.slice(Math.max(0, m.index - 8), m.index))) continue;
-    amount = Number(m[1].replace(/,/g, ''));
+    amount = Number((m[1] || m[2]).replace(/[,.\s]/g, ''));
     break;
   }
   if (!Number.isFinite(amount)) {
@@ -80,12 +183,15 @@ export function parseSms(text, ctx = {}) {
   }
   if (!Number.isFinite(amount) || amount <= 0) return null;
 
-  const cancel = /취소/.test(body);
-  const income = !cancel && /입금/.test(body) && !/출금/.test(body);
+  const cancel = /취소|환불/.test(body);
+  const flow = body.replace(/입출금/g, '');
+  const sentToMe = /님(?:이|께서)\s*[^\n]{0,30}보냈/.test(body);
+  const income = !cancel && (sentToMe || (/입금|받았|들어왔/.test(flow) && !/출금|님에게|님께\s*[^\n]{0,20}보냈/.test(flow)));
   const type = income ? 'income' : 'expense';
 
   const now = ctx.now || new Date();
-  let date = todayYmd(), time = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  const at = ctx.at || null;
+  let date = at?.date || ymd(now), time = at?.time || `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
   let merchant = '';
   const dm = body.match(/(\d{1,2})[/.-](\d{1,2})\s*(\d{1,2}):(\d{2})/);
   if (dm) {
@@ -102,8 +208,9 @@ export function parseSms(text, ctx = {}) {
     if (cutAt.length) rest = rest.slice(0, Math.min(...cutAt));
     merchant = rest.trim();
   }
+  if (!merchant && (/(보냈|받았|이체|송금|입금|출금|→|\|)/.test(body) || /에서\s*[\d,]+\s*원/.test(body))) merchant = transferName(body);
   if (!merchant) {
-    const cand = lines.filter((l) => !NOISE.test(l) && !/\d{2,}/.test(l) && !/\*/.test(l) && !/(승인|취소|입금|출금|카드|은행)/.test(l));
+    const cand = lines.filter((l) => !NOISE.test(l) && !/\d{2,}/.test(l) && !/\*/.test(l) && !/(승인|취소|입금|출금|카드|은행|보냈|받았|이체|송금)/.test(l));
     merchant = cand[cand.length - 1] || '';
   }
   merchant = merchant.replace(/\s*(일시불|할부.*)$/, '').trim();
