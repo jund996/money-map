@@ -8,8 +8,9 @@ import { makeBackup, readBackup, makeCsv } from '../backup.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
+import { inboxConf, setInbox, defaultRepo, testInbox } from '../inbox.js';
 
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.10.0';
 
 export function render(ui) {
   const s = state.settings;
@@ -21,7 +22,7 @@ export function render(ui) {
       ${li('categories', '분류 관리', `지출 ${sortedCategories('expense').length}개 · 수입 ${sortedCategories('income').length}개`)}
       ${li('assetsManage', '자산·그룹 관리', `자산 ${state.assets.filter((a) => a.status !== 'archived').length}개`)}
       ${li('recurring', '반복 내역', state.recurring.length ? `${state.recurring.length}개` : '매달 같은 날 자동으로 넣기')}
-      ${li('smsSetup', '문자·알림 자동 입력', s.smsShortcut ? '켜짐 · 아이폰 단축어 연결' : '단축어로 카드 문자·이체 알림 넘기기')}
+      ${li('smsSetup', '문자·알림 자동 입력', inboxConf() ? '알림 받는 곳 연결됨 · 열면 바로 들어와요' : s.smsShortcut ? '켜짐 · 아이폰 단축어 연결' : '단축어로 카드 문자·이체 알림 넘기기')}
     </div>
     <div class="card"><h3>데이터 지키기</h3>
       ${li('backup', '백업 파일 만들기', `마지막 백업: ${last}`)}
@@ -377,6 +378,36 @@ async function resetAll() {
   toast('모두 지웠어요');
 }
 
+/** Settings and Shortcut steps for the private notification inbox. */
+function inboxCard() {
+  const conf = inboxConf();
+  const repo = conf?.repo || defaultRepo() || '계정/money-inbox';
+  const url = `https://api.github.com/repos/${esc(repo)}/issues`;
+  return `<div class="card" style="margin:4px 0 8px"><h3>앱을 열면 알림이 바로 들어오게 하기</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
+    단축어가 알림을 내 GitHub의 <b>비공개 저장소</b>에 올려 두고, 이 앱은 열릴 때 그걸 가져와요. 붙여넣기를 누를 필요가 없어요. 토큰은 이 폰에만 저장되고 백업 파일에도 들어가지 않아요.
+    ${conf ? `<p style="margin:8px 0 0"><b>연결됨:</b> ${esc(conf.repo)}</p>` : ''}
+    <div class="fields" style="margin-top:8px">
+      <div class="field"><label>저장소</label><input data-inbox-repo value="${esc(repo)}" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+      <div class="field"><label>토큰</label><input data-inbox-token type="password" placeholder="${conf ? '바꿀 때만 넣으세요' : 'github_pat_로 시작'}" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+    </div>
+    <p class="note" data-inbox-msg style="min-height:1.2em"></p>
+    <button class="btn" data-inbox-save>${conf ? '다시 확인하고 저장' : '연결하기'}</button>
+    ${conf ? '<button class="btn ghost" data-inbox-off>연결 끊기</button>' : ''}
+    <p style="margin:12px 0 4px"><b>1. 토큰 만들기 (한 번만)</b></p>
+    GitHub 웹 → 프로필 사진 → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token.<br>
+    이름은 <b>가계부알림</b>, 기간은 1년, Repository access는 <b>Only select repositories</b>에서 <b>${esc(repo.split('/')[1] || 'money-inbox')}</b> 하나만, Permissions에서 <b>Issues</b>를 <b>Read and write</b>로 고르고 만드세요. 나온 토큰을 복사해 위 칸에 붙여 넣고 연결하기를 누르세요.
+    <p style="margin:12px 0 4px"><b>2. 단축어에 동작 하나 더하기</b></p>
+    알림 자동화가 돌리는 단축어(예: 가계부알림)를 열고 맨 아래에 <b>URL의 콘텐츠 가져오기</b>를 넣으세요. 검색 칸에 URL을 치면 나와요. 화살표를 펼쳐 이렇게 채우세요.<br>
+    &nbsp;&nbsp;URL: <b style="word-break:break-all">${url}</b><br>
+    &nbsp;&nbsp;방법: <b>POST</b><br>
+    &nbsp;&nbsp;헤더 1: 키 <b>Authorization</b>, 값 <b>Bearer</b> 한 칸 띄고 토큰<br>
+    &nbsp;&nbsp;헤더 2: 키 <b>Accept</b>, 값 <b>application/vnd.github+json</b><br>
+    &nbsp;&nbsp;요청 본문: <b>JSON</b> → 텍스트 필드 <b>title</b>에 <b>가계부알림</b>, 텍스트 필드 <b>body</b>에 <b>단축어 입력</b><br>
+    클립보드 복사 동작은 이제 지워도 돼요. 시간은 알림이 올라간 때로 알아서 적혀요.
+    <p style="margin:12px 0 0">토큰 기간이 끝나면 새로 만들어 위 칸과 단축어 두 곳에 넣어 주세요.</p>
+  </div></div>`;
+}
+
 function smsSetup() {
   sheet('문자·알림 자동 입력', (body) => {
     const host = location.host || '이 앱 주소';
@@ -386,6 +417,7 @@ function smsSetup() {
         <p class="note">아이폰은 다른 앱이 문자나 알림을 읽지 못하게 막아 두어서, 단축어가 대신 넘겨줘요. 카드 문자가 오면 단축어가 그 내용을 복사하고 파일에 모아 두고, 이 앱에서는 버튼 한 번으로 넣을 수 있어요.</p>
         <button class="btn ${on ? 'ghost' : ''}" data-toggle>${on ? '끄기' : '켜기'}</button>
         <p class="note">켜 두면 앱을 열 때마다 가계부 화면 위에 "붙여넣기" 버튼이 보여요.</p>
+        ${inboxCard()}
         <div class="card" style="margin:4px 0 8px"><h3>단축어 설정 (한 번만)</h3><div style="padding:4px 14px 12px;font-size:14px;line-height:1.7">
           1. 단축어 앱 아래 <b>자동화</b> 탭에서 <b>+</b>를 누르고 <b>메시지</b>를 고르세요.<br>
           2. <b>메시지에 포함된 내용</b>에 <b>승인</b>을 적거나, <b>보낸 사람</b>에 카드사 번호를 넣으세요. <b>즉시 실행</b>을 고르고 다음을 누르세요.<br>
@@ -427,6 +459,20 @@ function smsSetup() {
         <p class="note">시험해 볼 것: 단축어에 <b>URL 열기</b> 동작으로 <b>webapp://${esc(host)}</b> 를 넣으면 홈 화면 앱이 바로 열릴 수도 있어요. 사파리가 열리면 그 동작은 빼 주세요. 사파리와 홈 화면 앱은 데이터를 따로 저장해서, 사파리에서 입력한 내용은 이 앱에 들어오지 않아요.</p>
       </div>`;
       body.querySelector('[data-toggle]').onclick = async () => { await store.saveSettings({ smsShortcut: !on }); draw(); };
+      const repoIn = body.querySelector('[data-inbox-repo]');
+      const tokIn = body.querySelector('[data-inbox-token]');
+      const msg = body.querySelector('[data-inbox-msg]');
+      body.querySelector('[data-inbox-save]')?.addEventListener('click', async () => {
+        const conf = { repo: repoIn.value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/+$/, ''), token: tokIn.value.trim() || inboxConf()?.token || '' };
+        if (!/^[\w.-]+\/[\w.-]+$/.test(conf.repo) || !conf.token) { msg.textContent = '저장소 이름(계정/저장소)과 토큰을 넣어 주세요.'; return; }
+        msg.textContent = '확인하는 중…';
+        const bad = await testInbox(conf);
+        if (bad) { msg.textContent = bad; return; }
+        setInbox(conf);
+        toast('알림 받는 곳을 연결했어요');
+        draw();
+      });
+      body.querySelector('[data-inbox-off]')?.addEventListener('click', () => { setInbox(null); toast('연결을 끊었어요'); draw(); });
     };
     draw();
   }, { full: true });

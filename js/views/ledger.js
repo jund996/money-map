@@ -247,12 +247,46 @@ function smsContext() {
 
 function smsKey(t) { return String(t).replace(/\[Web발신\]/g, '').replace(/\s+/g, ''); }
 
+/** Reads messages and notifications into drafts. Ones already written (or the same amount within 10 minutes) start unticked. */
+function buildDrafts(text) {
+  const c = smsContext();
+  const all = readMessages(text, c.now).map((m) => parseSms(m.text, { ...c, at: m.at })).filter(Boolean);
+  const batch = new Set();
+  const kept = [];
+  const near = (d) => {
+    const day = new Set([addDays(d.date, -1), d.date, addDays(d.date, 1)]);
+    return nearSame(d, kept) || nearSame(d, state.tx.filter((e) => day.has(e.date)));
+  };
+  return all.map((d) => {
+    const k = smsKey(d.sms);
+    // The same notification can show up in two captures,
+    // and the same payment can come as a text message and as an app notification.
+    const same = c.seen.has(k) || batch.has(k);
+    const like = !same && near(d);
+    const dup = same || !!like;
+    batch.add(k);
+    if (!dup) kept.push(d);
+    return { ...d, assetId: d.assetId || defaultAssetId(), keep: !dup, dup, like: !!like };
+  });
+}
+
+/**
+ * Notifications the Shortcut sent while the app was closed. Opens the draft list only when
+ * something new is in them; otherwise calls onNone so they can be marked as read.
+ */
+export function autoImport(ui, text, opts = {}) {
+  const drafts = buildDrafts(text);
+  if (!drafts.some((d) => d.keep)) { opts.onNone?.(); return false; }
+  openSms(ui, { drafts }, opts);
+  return true;
+}
+
 /**
  * Text-message entry. start: 'clipboard' reads the clipboard at once (needs the tap that opened it),
  * 'file' opens the file picker, a string is parsed straight away.
  */
-export function openSms(ui, start = null) {
-  sheet('문자로 입력', (body, close) => {
+export function openSms(ui, start = null, opts = {}) {
+  sheet(start?.drafts ? '새로 온 알림' : '문자로 입력', (body, close) => {
     let drafts = null;
     const drawInput = () => {
       body.innerHTML = `<div class="form">
@@ -281,25 +315,7 @@ export function openSms(ui, start = null) {
     };
     // direct: one new message goes straight to the entry form as a draft.
     const parse = (text, fromFileList = false, direct = false) => {
-      const c = smsContext();
-      const all = readMessages(text, c.now).map((m) => parseSms(m.text, { ...c, at: m.at })).filter(Boolean);
-      const batch = new Set();
-      const kept = [];
-      const near = (d) => {
-        const day = new Set([addDays(d.date, -1), d.date, addDays(d.date, 1)]);
-        return nearSame(d, kept) || nearSame(d, state.tx.filter((e) => day.has(e.date)));
-      };
-      drafts = all.map((d) => {
-        const k = smsKey(d.sms);
-        // The same notification can show up in two captures,
-        // and the same payment can come as a text message and as an app notification.
-        const same = c.seen.has(k) || batch.has(k);
-        const like = !same && near(d);
-        const dup = same || !!like;
-        batch.add(k);
-        if (!dup) kept.push(d);
-        return { ...d, assetId: d.assetId || defaultAssetId(), keep: !dup, dup, like: !!like };
-      });
+      drafts = buildDrafts(text);
       if (!drafts.length) return toast('결제·이체 내용을 찾지 못했어요. 문자를 그대로 복사했는지, 캡처에 알림이 보였는지 봐 주세요', 3000);
       if (fromFileList) drafts.reverse();
       if (direct && drafts.length === 1 && !drafts[0].dup) {
@@ -313,7 +329,7 @@ export function openSms(ui, start = null) {
     const drawList = () => {
       const dups = drafts.filter((d) => d.dup && !d.like).length;
       const likes = drafts.filter((d) => d.like).length;
-      body.innerHTML = `<div class="form"><p class="note">읽은 내용을 확인하고 저장하세요. 분류와 내용은 예전 기록을 보고 채웠어요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}${likes ? ` 같은 금액이 10분 안에 이미 있는 ${likes}건도 빼 두었어요. 문자와 알림으로 두 번 온 것 같아요. 따로 쓴 거라면 체크해 주세요.` : ''}</p>
+      body.innerHTML = `<div class="form"><p class="note">${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}읽은 내용을 확인하고 저장하세요. 분류와 내용은 예전 기록을 보고 채웠어요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}${likes ? ` 같은 금액이 10분 안에 이미 있는 ${likes}건도 빼 두었어요. 문자와 알림으로 두 번 온 것 같아요. 따로 쓴 거라면 체크해 주세요.` : ''}</p>
         ${drafts.map((d, i) => `<div class="card" style="margin:0 0 8px">
           <div class="li"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-keep="${i}" ${d.keep ? 'checked' : ''}>
             <div class="l"><b>${esc(d.content || '(가게 이름 없음)')}</b><div class="s">${d.date} ${d.time} · ${esc(catName(d.categoryId))}${d.like ? ' · 같은 금액이 이미 있어요' : d.dup ? ' · 이미 적은 문자' : ''}</div></div></label>
@@ -341,11 +357,13 @@ export function openSms(ui, start = null) {
           await store.saveTx(rest);
         }
         close();
+        opts.onSaved?.();
         toast(`${keep.length}건 저장했어요`);
       };
     };
     drawInput();
-    if (start === 'clipboard') fromClipboard(body.querySelector('[data-text]'));
+    if (start?.drafts) { drafts = start.drafts; drawList(); }
+    else if (start === 'clipboard') fromClipboard(body.querySelector('[data-text]'));
     else if (start === 'file') fromFile();
     else if (typeof start === 'string' && start.trim()) { body.querySelector('[data-text]').value = start; parse(start); }
   }, { full: true });

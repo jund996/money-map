@@ -2,12 +2,13 @@
 import * as store from './store.js';
 import { state } from './store.js';
 import { requestPersist } from './db.js';
-import { icon, sheet, el } from './ui.js';
+import { icon, sheet, el, toast } from './ui.js';
 import { periodOf, todayYmd, shiftMonth } from './util.js';
 import { openEntry } from './views/entry.js';
 import { pickMonthHtml } from './views/common.js';
 import { toggleReal, realList } from './views/real.js';
 import * as ledger from './views/ledger.js';
+import { inboxConf, fetchInbox, closeIssues } from './inbox.js';
 import * as stats from './views/stats.js';
 import * as budget from './views/budget.js';
 import * as assets from './views/assets.js';
@@ -106,19 +107,44 @@ async function start() {
     return;
   }
   setToday();
-  ui.smsPrompt = !!state.settings.smsShortcut;
+  ui.smsPrompt = !!state.settings.smsShortcut && !inboxConf();
   render();
   openFromLink();
   window.addEventListener('hashchange', openFromLink);
   requestPersist().catch(() => {});
+  checkInbox();
   // When the app comes back after midnight or after days away, catch up repeat items and today's month.
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible') return;
-    if (state.settings.smsShortcut && !ui.smsPrompt) { ui.smsPrompt = true; if (ui.tab === 'ledger') render(); }
+    if (state.settings.smsShortcut && !inboxConf() && !ui.smsPrompt) { ui.smsPrompt = true; if (ui.tab === 'ledger') render(); }
+    checkInbox();
     const n = await store.runRecurring();
     if (n) store.touch();
   });
 }
+
+// Notifications the Shortcut left in the private inbox while the app was closed.
+let inboxBusy = false;
+let inboxWarned = false;
+async function checkInbox() {
+  const conf = inboxConf();
+  if (!conf || inboxBusy || !navigator.onLine) return;
+  // Don't cover a sheet the user is working in. The next open picks the notifications up.
+  if (document.querySelector('.sheet-bg')) return;
+  inboxBusy = true;
+  try {
+    const items = await fetchInbox(conf);
+    if (!items.length || document.querySelector('.sheet-bg')) return;
+    const nums = items.map((i) => i.number);
+    const done = () => closeIssues(conf, nums);
+    ledger.autoImport(ui, items.map((i) => i.text).join('\n'), { onSaved: done, onNone: done });
+  } catch (e) {
+    if (e.status === 401 && !inboxWarned) { inboxWarned = true; toast('알림 받는 곳의 토큰을 확인해 주세요 (더보기 → 문자·알림 자동 입력)', 3500); }
+  } finally {
+    inboxBusy = false;
+  }
+}
+window.addEventListener('online', () => checkInbox());
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // When a new version takes over, reload once so the screen uses the new files.
