@@ -315,7 +315,8 @@ function pairWithSaved(d) {
 
 /** A draft as an entry: drop the list's own marks and the fields that don't fit its kind. */
 function clean(d) {
-  const { keep, dup, like, dir, auto, replaceId, ...rest } = d;
+  const { keep, dup, like, dir, auto, replaceId, shop, ...rest } = d;
+  if (!rest.memo) delete rest.memo;
   if (rest.type === 'transfer') delete rest.categoryId;
   else { delete rest.toAssetId; delete rest.sms2; }
   if (!rest.categoryId) delete rest.categoryId;
@@ -442,7 +443,7 @@ export function openSms(ui, start = null, opts = {}) {
       body.innerHTML = `<div class="form"><p class="note">${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}종류와 자산을 알림 내용으로 골라 두었어요. 맞는지 보고 저장하세요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}${likes ? ` 같은 금액이 10분 안에 이미 있는 ${likes}건도 빼 두었어요. 문자와 알림으로 두 번 온 것 같아요. 따로 쓴 거라면 체크해 주세요.` : ''}</p>
         ${drafts.map((d, i) => `<div class="card draft-card" style="margin:0 0 8px">
           <div class="li"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-keep="${i}" ${d.keep ? 'checked' : ''}>
-            <div class="l"><b>${esc(d.content || (d.type === 'transfer' ? '내 통장끼리 이체' : '(가게 이름 없음)'))}</b><div class="s">${d.date} ${d.time}${d.like ? ' · 같은 금액이 이미 있어요' : d.dup ? ' · 이미 적은 문자' : d.auto ? ' · ' + esc(d.auto) : ''}</div></div></label>
+            <div class="l"><b>${esc(d.shop || d.content || (d.type === 'transfer' ? '내 통장끼리 이체' : '알림'))}</b><div class="s">${d.like ? '같은 금액이 이미 있어요' : d.dup ? '이미 적은 문자' : d.auto ? esc(d.auto) : d.keep ? '저장할게요' : '저장하지 않아요'}</div></div></label>
             <div class="r num ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${won(d.amount)}</div></div>
           <div class="typeseg outline" style="margin:0 12px 6px">${[['income', '수입'], ['expense', '지출'], ['transfer', '이체']].map(([k, l]) => `<button type="button" class="${k} ${d.type === k ? 'on' : ''}" data-dtype="${i}" data-v="${k}">${l}</button>`).join('')}</div>
           ${d.type === 'transfer'
@@ -450,7 +451,10 @@ export function openSms(ui, start = null, opts = {}) {
                <div class="field" style="border-top:1px solid var(--line)"><label>받은 자산</label><select data-to="${i}">${assetOptions(d.toAssetId, { allowEmpty: true, emptyLabel: '고르세요' })}</select></div>`
             : `<div class="field" style="border-top:1px solid var(--line)"><label>자산</label><select data-asset="${i}">${assetOptions(d.assetId)}</select></div>
                <div class="field" style="border-top:1px solid var(--line)"><label>분류</label><select data-cat="${i}">${catOptions(d.type, d.categoryId)}</select></div>`}
-          <div class="li" data-edit="${i}" style="justify-content:center;color:var(--accent);font-size:14px">자세히 고치기</div>
+          <div class="field" style="border-top:1px solid var(--line)"><label>내용</label><input data-content="${i}" value="${esc(d.content || '')}" placeholder="${d.type === 'transfer' ? '내 통장끼리 이체' : '무엇을 샀나요'}"></div>
+          <div class="field" style="border-top:1px solid var(--line)"><label>금액</label><input data-amt="${i}" inputmode="numeric" value="${won(Math.abs(d.amount))}"></div>
+          <div class="field" style="border-top:1px solid var(--line)"><label>날짜</label><div style="display:flex;gap:6px"><input type="date" data-date="${i}" value="${d.date}" style="flex:1.4"><input type="time" data-time="${i}" value="${d.time || ''}" style="flex:1"></div></div>
+          <div class="field" style="border-top:1px solid var(--line)"><label>메모</label><input data-memo="${i}" value="${esc(d.memo || '')}" placeholder="적고 싶은 말"></div>
         </div>`).join('')}
         <button class="btn" data-saveall>${drafts.filter((d) => d.keep).length}건 저장</button>
         <button class="btn ghost" data-back>다시 붙여넣기</button></div>`;
@@ -460,15 +464,23 @@ export function openSms(ui, start = null, opts = {}) {
       body.querySelectorAll('[data-from]').forEach((x) => x.onchange = () => { drafts[x.dataset.from].assetId = x.value || null; });
       body.querySelectorAll('[data-to]').forEach((x) => x.onchange = () => { drafts[x.dataset.to].toAssetId = x.value || null; });
       body.querySelectorAll('[data-cat]').forEach((x) => x.onchange = () => { drafts[x.dataset.cat].categoryId = x.value || null; });
-      body.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => {
-        const d = drafts[b.dataset.edit];
-        drafts.splice(Number(b.dataset.edit), 1);
-        if (!drafts.length) close(); else drawList();
-        openEntry(clean(d));
+      body.querySelectorAll('[data-content]').forEach((x) => x.oninput = () => { drafts[x.dataset.content].content = x.value; });
+      body.querySelectorAll('[data-memo]').forEach((x) => x.oninput = () => { drafts[x.dataset.memo].memo = x.value; });
+      body.querySelectorAll('[data-date]').forEach((x) => x.onchange = () => { if (x.value) drafts[x.dataset.date].date = x.value; });
+      body.querySelectorAll('[data-time]').forEach((x) => x.onchange = () => { drafts[x.dataset.time].time = x.value; });
+      body.querySelectorAll('[data-amt]').forEach((x) => {
+        x.oninput = () => {
+          const n = Number(x.value.replace(/[^\d]/g, ''));
+          const d = drafts[x.dataset.amt];
+          d.amount = d.amount < 0 ? -n : n;
+          x.value = n ? won(n) : '';
+          body.querySelectorAll('.draft-card .r.num')[x.dataset.amt].textContent = won(d.amount);
+        };
       });
       body.querySelector('[data-back]').onclick = drawInput;
       body.querySelector('[data-saveall]').onclick = async () => {
         const keep = drafts.filter((d) => d.keep);
+        if (keep.some((d) => !d.amount)) return toast('금액을 넣어 주세요');
         const bad = keep.find((d) => d.type === 'transfer' && (!d.assetId || !d.toAssetId || d.assetId === d.toAssetId));
         if (bad) return toast(bad.assetId && bad.assetId === bad.toAssetId ? '보낸 자산과 받은 자산이 같아요' : '이체의 보낸 자산과 받은 자산을 골라 주세요', 2500);
         for (const d of keep) {

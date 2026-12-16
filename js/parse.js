@@ -281,7 +281,7 @@ export function parseSms(text, ctx = {}) {
     const partner = ctx.partner ? ctx.partner(dir, assetId) : null;
     return { type: 'transfer', amount, date, time, content: merchant,
       assetId: dir === 'out' ? assetId : partner, toAssetId: dir === 'in' ? assetId : partner,
-      categoryId: null, sms: raw, dir };
+      categoryId: null, sms: raw, dir, shop: merchant };
   }
 
   let categoryId = null;
@@ -290,22 +290,50 @@ export function parseSms(text, ctx = {}) {
   if (known) { content = known.content || merchant; categoryId = known.categoryId || null; }
   if (!categoryId && ctx.learned && content) categoryId = ctx.learned.get(type + '|' + normKey(content)) || null;
 
-  return { type, amount: cancel ? -amount : amount, date, time, content, assetId, categoryId, sms: raw, dir: income ? 'in' : 'out' };
+  return { type, amount: cancel ? -amount : amount, date, time, content, assetId, categoryId, sms: raw, dir: income ? 'in' : 'out', shop: merchant };
 }
 
 /**
  * Learn what the person usually writes for each shop named in a message:
  * merchant in the message -> the description and category they chose most often.
  */
+// Payment services and big marketplaces: the shop name says nothing about what was bought.
+const PAY_HUB = /(네이버|naver|카카오|kakao|토스|toss|페이코|payco|쿠팡|coupang|11번가|지마켓|g마켓|gmarket|옥션|auction|ssg|위메프|티몬|스마일페이|이니시스|inicis|kg|나이스|다날|danal|페이팔|paypal|애플|apple|구글|google|아마존|amazon|알리|ali|테무|temu)/i;
+
 export function learnMerchants(tx) {
-  // Most recent choice wins: people change how they file a shop over the years.
-  const best = new Map();
+  // Recent choices count most: people change how they file a shop over the years.
+  // A shop is only trusted when its recent entries agree. Payment services like 네이버페이 or 쿠팡
+  // carry many different purchases, so their last note ("부인 생일선물") must not be copied onto the next one.
+  const hist = new Map();
   const list = tx.filter((e) => e.sms && (e.type === 'expense' || e.type === 'income'))
     .sort((x, y) => (x.ts || 0) - (y.ts || 0));
   for (const e of list) {
     const p = parseSms(e.sms, {});
     if (!p || !p.content) continue;
-    best.set(e.type + '|' + normKey(p.content), { content: e.content || '', categoryId: e.categoryId || null });
+    const k = e.type + '|' + normKey(p.content);
+    if (!hist.has(k)) hist.set(k, []);
+    hist.get(k).push({ content: e.content || '', categoryId: e.categoryId || null });
+  }
+  const best = new Map();
+  for (const [k, all] of hist) {
+    const recent = all.slice(-5);
+    const generic = PAY_HUB.test(k);
+    const top = (field) => {
+      const c = new Map();
+      for (const r of recent) if (r[field]) c.set(r[field], (c.get(r[field]) || 0) + 1);
+      const [v, n] = [...c.entries()].sort((a, b) => b[1] - a[1])[0] || [null, 0];
+      return { v, share: recent.length ? n / recent.length : 0 };
+    };
+    const last = recent.slice(-3);
+    const sameNote = !generic && (last.length >= 2 ? last.every((r) => r.content === last[0].content) : recent.length === 1);
+    const cat = top('categoryId');
+    // A normal shop falls back to its latest category; a payment service needs a clear habit.
+    const latestCat = recent[recent.length - 1].categoryId || null;
+    const categoryId = generic ? (recent.length >= 3 && cat.share >= 0.8 ? cat.v : null) : (cat.share >= 0.6 ? cat.v : latestCat);
+    best.set(k, {
+      content: sameNote ? last[last.length - 1].content : '',
+      categoryId,
+    });
   }
   return best;
 }

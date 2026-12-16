@@ -61,7 +61,8 @@ test('learns how a shop is usually filed', () => {
     { type: 'expense', sms, content: '아침 커피', categoryId: 'c2', ts: 2 },
   ]);
   const p = parseSms(sms.replace('12/01', '12/14'), { now, merchants: m });
-  assert.equal(p.content, '아침 커피');
+  // Two different notes lately: keep the shop's own name, take the latest category.
+  assert.equal(p.content, '스타커피');
   assert.equal(p.categoryId, 'c2');
 });
 
