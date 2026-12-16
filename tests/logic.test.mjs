@@ -89,3 +89,23 @@ test('backup round trip and CSV', () => {
   const csv = makeCsv(snap.tx, { asset: () => '현금', cat: () => '식비' });
   assert.ok(csv.includes('"a,""b"""'));
 });
+
+test('a regular payment that went out last month but not yet this month is in the month-end forecast', async () => {
+  const { steadyDue, pace, monthlyExpense, history } = await import('../js/coach.js');
+  const tx = [
+    { id: 'a', type: 'expense', amount: 1490000, date: '2026-11-23', categoryId: 'car', content: '자동차 할부금' },
+    { id: 'b', type: 'expense', amount: 300000, date: '2026-12-02', categoryId: 'food', content: '장보기' },
+  ];
+  const due = steadyDue({ tx, year: 2026, month: 12, startDay: 1, today: '2026-12-16' });
+  assert.equal(due.length, 1);
+  assert.equal(due[0].day, 23);
+  const paid = steadyDue({ tx: [...tx, { id: 'c', type: 'expense', amount: 1490000, date: '2026-12-23', categoryId: 'car', content: '자동차 할부금' }], year: 2026, month: 12, startDay: 1, today: '2026-12-24' });
+  assert.equal(paid.length, 0);
+  const mx = monthlyExpense(tx, 1);
+  const h = history(mx, 2026, 12, '2026-12');
+  const budgets = [{ categoryId: null, amount: 3500000 }];
+  const p0 = pace({ mx, h, year: 2026, month: 12, startDay: 1, today: '2026-12-16', budgets, fixed: new Set(), tx });
+  const p1 = pace({ mx, h, year: 2026, month: 12, startDay: 1, today: '2026-12-16', budgets, fixed: new Set(), tx, due });
+  assert.ok(p1.total.forecast >= p0.total.forecast + 1490000 - (h.usual.get('car') || 0) - 1);
+  assert.ok(p1.total.todayLimit < p0.total.todayLimit);
+});

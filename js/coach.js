@@ -1,5 +1,6 @@
 // 예산 코치: pace, month-end forecast and suggested budgets from past spending. Pure functions, no DOM.
 import { periodOf, periodRange, shiftMonth, parseYmd, addDays } from './util.js';
+import { STEADY_WORDS, normText } from './real.js';
 
 export const LEVELS = [
   { k: 'hard', label: '바짝 절약', cut: 0.2, desc: '변동 지출을 평소보다 20% 줄여요' },
@@ -121,21 +122,30 @@ export const baseOf = (h, c, fixed) => (fixed.has(c) ? h.recent.get(c) || 0 : h.
 export const roundBudget = (v) => (v >= 100000 ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 
 /** Suggested budgets for a level. Big categories get their own line; the rest share one line. */
-export function suggest(h, level, fixed) {
+export function suggest(h, level, fixed, extra = new Map()) {
   const cut = levelOf(level).cut;
-  const ranked = [...h.usual.keys()].map((c) => [c, baseOf(h, c, fixed)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  // extra: a regular payment that started lately (an installment): the category's month is at least that much,
+  // and that part is not cut.
+  // When the payment is bigger than the category's usual month, it is new and comes on top of the usual;
+  // otherwise the usual month already has it.
+  const add = (c) => { const e = extra.get(c) || 0; return !fixed.has(c) && e > baseOf(h, c, fixed) ? e : 0; };
+  const base = (c) => baseOf(h, c, fixed) + add(c);
+  const ranked = [...new Set([...h.usual.keys(), ...extra.keys()])].map((c) => [c, base(c)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const sumAll = ranked.reduce((s, [, v]) => s + v, 0);
   // The whole month: the usual total, with fixed costs swapped for their recent amounts.
   let monthBase = h.usualTotal;
   for (const c of fixed) monthBase += (h.recent.get(c) || 0) - (h.usual.get(c) || 0);
+  for (const c of extra.keys()) monthBase += add(c);
   monthBase = Math.max(0, monthBase);
   const rows = [];
   let covered = 0;
   for (const [c, v] of ranked) {
     const isFixed = fixed.has(c);
-    if (!isFixed && (rows.length >= 12 || covered >= sumAll * 0.9 || v < 30000)) continue;
+    const steady = isFixed ? 0 : Math.min(v, extra.get(c) || 0);
+    if (!isFixed && !steady && (rows.length >= 12 || covered >= sumAll * 0.9 || v < 30000)) continue;
     covered += v;
-    rows.push({ categoryId: c, usual: v, fixed: isFixed, detail: h.detail.get(c), amount: roundBudget(isFixed ? v : v * (1 - cut)) });
+    rows.push({ categoryId: c, usual: v, fixed: isFixed, steady, detail: h.detail.get(c),
+      amount: roundBudget(isFixed ? v : steady + (v - steady) * (1 - cut)) });
   }
   const restUsual = Math.max(0, monthBase - rows.reduce((s, r) => s + r.usual, 0));
   const rest = roundBudget(restUsual * (1 - cut));
@@ -148,7 +158,44 @@ export function suggest(h, level, fixed) {
  * Fixed categories are expected to reach their budget anyway; flexible spending is projected
  * from this month's pace, leaning on the usual pace early in the month.
  */
-export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }) {
+/**
+ * Regular payments (an installment, a loan, rent: STEADY_WORDS in the content or memo, 50,000 or more)
+ * that went out last month but not yet this month, in a category not already counted as fixed.
+ * Only for the month in progress. Returns [{ categoryId, content, amount, day }].
+ */
+export function steadyDue({ tx, year, month, startDay, today, fixed = new Set() }) {
+  const r = periodRange(year, month, startDay);
+  if (today < r.start || today > r.end) return [];
+  const prev = shiftMonth(year, month, -1);
+  const pr = periodRange(prev.year, prev.month, startDay);
+  const now = tx.filter((e) => e.type === 'expense' && e.date >= r.start && e.date <= r.end);
+  const out = [];
+  for (const e of tx) {
+    if (e.type !== 'expense' || e.date < pr.start || e.date > pr.end || e.amount < 50000) continue;
+    if (fixed.has(e.categoryId || 'none') || !STEADY_WORDS.test(`${e.content || ''} ${e.memo || ''}`)) continue;
+    const t = normText(e.content);
+    const paid = now.some((n) => (t.length >= 2 && normText(n.content) === t)
+      || ((n.categoryId || 'none') === (e.categoryId || 'none') && Math.abs(n.amount - e.amount) <= e.amount * 0.15));
+    if (!paid) out.push({ categoryId: e.categoryId || 'none', content: e.content || '', amount: e.amount, day: Number(e.date.slice(8, 10)) });
+  }
+  return out;
+}
+
+/** Regular payments (STEADY_WORDS, 50,000 or more) in the month before (year, month), by category: Map c -> amount. */
+export function steadyLast({ tx, year, month, startDay }) {
+  const prev = shiftMonth(year, month, -1);
+  const pr = periodRange(prev.year, prev.month, startDay);
+  const out = new Map();
+  for (const e of tx) {
+    if (e.type !== 'expense' || e.date < pr.start || e.date > pr.end || e.amount < 50000) continue;
+    if (!STEADY_WORDS.test(`${e.content || ''} ${e.memo || ''}`)) continue;
+    const c = e.categoryId || 'none';
+    out.set(c, (out.get(c) || 0) + e.amount);
+  }
+  return out;
+}
+
+export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx, due = [] }) {
   const r = periodRange(year, month, startDay);
   const k = ymKey(year, month);
   const totalDays = days(r.start, r.end);
@@ -174,12 +221,23 @@ export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }
     return q <= 0.9 ? 'calm' : q <= 1 ? 'track' : q <= 1.1 ? 'warn' : 'risk';
   };
 
+  // The part of a category's usual month that a payment still to come stands for (so it is not counted twice).
+  const dueUsual = (list) => {
+    const byCat = new Map();
+    for (const d of list) byCat.set(d.categoryId, (byCat.get(d.categoryId) || 0) + d.amount);
+    let t = 0;
+    for (const [c, v] of byCat) if (!fixed.has(c)) t += Math.min(v, h.usual.get(c) || 0);
+    return t;
+  };
   const totalB = budgets.find((b) => !b.categoryId)?.amount || 0;
   const catRows = budgets.filter((b) => b.categoryId).map((b) => {
     const c = b.categoryId;
     const isFixed = fixed.has(c);
     const spent = spentCat(c);
-    const forecast = project(spent, h.usual.get(c) || 0, isFixed, b.amount);
+    const dueC = current ? due.filter((d) => d.categoryId === c).reduce((t, d) => t + d.amount, 0) : 0;
+    // A regular payment still to come: count it in full, and take its share out of the usual pace.
+    const forecast = isFixed ? project(spent, h.usual.get(c) || 0, true, b.amount)
+      : project(spent, Math.max(0, (h.usual.get(c) || 0) - dueC), false) + dueC;
     const expected = isFixed ? null : b.amount * w;
     return { categoryId: c, limit: b.amount, spent, forecast, fixed: isFixed, expected, status: status(spent, forecast, b.amount),
       usedPct: b.amount ? spent / b.amount : 0 };
@@ -198,7 +256,9 @@ export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }
       fxSpent += sc; fxForecast += Math.max(sc, h.recent.get(c) || 0); fxUsual += h.usual.get(c) || 0;
     }
     const usual = Math.max(0, h.usualTotal - catRows.reduce((t, x) => t + (h.usual.get(x.categoryId) || 0), 0) - fxUsual);
-    const fc = current ? fxForecast + project(spent - fxSpent, usual, false) : spent;
+    const dueRest = due.filter((d) => !has.has(d.categoryId)).reduce((t, d) => t + d.amount, 0);
+    const dueRestUsual = dueUsual(due.filter((d) => !has.has(d.categoryId)));
+    const fc = current ? fxForecast + project(spent - fxSpent, Math.max(0, usual - dueRestUsual), false) + dueRest : spent;
     if (limit || spent) rest = { categoryId: null, rest: true, limit, spent, forecast: fc, fixed: false, expected: limit ? limit * w : null,
       status: status(spent, fc, limit), usedPct: limit ? spent / limit : 0 };
   }
@@ -212,8 +272,9 @@ export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }
   }
   const flexSpent = spentTotal - fixedSpent;
   const flexUsual = Math.max(0, h.usualTotal - fixedUsual);
-  const forecast = current ? fixedLimit + project(flexSpent, flexUsual, false) : spentTotal;
-  const fixedToCome = Math.max(0, fixedLimit - fixedSpent);
+  const dueSum = current ? due.reduce((t, d) => t + d.amount, 0) : 0;
+  const forecast = current ? fixedLimit + project(flexSpent, Math.max(0, flexUsual - dueUsual(due)), false) + dueSum : spentTotal;
+  const fixedToCome = Math.max(0, fixedLimit - fixedSpent) + dueSum;
   const todaySpent = current ? tx.filter((e) => e.type === 'expense' && e.date === today && !fixed.has(e.categoryId || 'none')).reduce((s, e) => s + e.amount, 0) : 0;
   const flexRoom = totalB - spentTotal - fixedToCome + todaySpent; // what flexible spending may still use, today included
   const todayLimit = current ? Math.max(0, flexRoom / (left + 1)) : 0;
@@ -234,7 +295,7 @@ export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx }
 
   return {
     range: r, current, past, elapsed, totalDays, left, w,
-    total: totalB ? { limit: totalB, spent: spentTotal, forecast, expected, status: status(spentTotal, forecast, totalB), todayLimit, todaySpent } : null,
+    total: totalB ? { limit: totalB, spent: spentTotal, forecast, expected, status: status(spentTotal, forecast, totalB), todayLimit, todaySpent, due: current ? due : [] } : null,
     cats: catRows, rest, prevSame: elapsed ? prevSame : null, noSpend,
   };
 }

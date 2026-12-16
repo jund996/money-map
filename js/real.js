@@ -9,7 +9,7 @@ export const BIG_DEFAULT = 1000000;
 export const STEADY_WORDS = /할부|월세|관리비|대출|보험료|적금|상환/;
 
 /** Content without digits, spaces or marks: '할부금 3/36회' and '할부금 4/36회' match. */
-const normText = (s) => (s || '').replace(/[\d\s\-_.,/()[\]#*~:]+/g, '').toLowerCase();
+export const normText = (s) => (s || '').replace(/[\d\s\-_.,/()[\]#*~:]+/g, '').toLowerCase();
 
 const dayGap = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
 

@@ -4,7 +4,7 @@ import { state, catName, sortedCategories, viewTx, realOn, lumpOn, lumpCats } fr
 import { lumpNow } from './lump.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
-import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget, checkup, overview } from '../coach.js';
+import { LEVELS, levelOf, monthlyExpense, history, suggest, pace, streak, ymKey, baseOf, roundBudget, checkup, overview, steadyDue, steadyLast } from '../coach.js';
 
 const TONE = { calm: 'good', track: 'good', ok: 'good', warn: 'warn', risk: 'bad', over: 'bad' };
 const LABEL = { calm: '여유', track: '순항', ok: '달성', warn: '주의', risk: '위험', over: '초과' };
@@ -107,7 +107,9 @@ function hero(ui, p, bf = {}) {
   } else grid = `<div class="coach-grid two">
       <div><small>쓴 돈</small><b class="num">${won(t.spent)}</b></div>
       <div><small>${t.spent > t.limit ? '넘은 돈' : '남은 돈'}</small><b class="num ${t.spent > t.limit ? 'exp' : ''}">${won(Math.abs(t.limit - t.spent))}</b></div></div>`;
-  const note = p.current ? `<div class="coach-legend">세로선은 오늘까지 쓰면 딱 맞는 금액이에요 · ${p.totalDays - p.left}일째 / ${p.totalDays}일</div>` : '';
+  const dueList = t.due || [];
+  const dueNote = dueList.length ? ` · 아직 안 나간 ${dueList.map((d) => `${esc(d.content || catName(d.categoryId))} ${man(d.amount)}(${d.day}일쯤)`).join(', ')}도 월말 예상에 넣었어요` : '';
+  const note = p.current ? `<div class="coach-legend">세로선은 오늘까지 쓰면 딱 맞는 금액이에요 · ${p.totalDays - p.left}일째 / ${p.totalDays}일${dueNote}</div>` : '';
   return `<div class="card coach-hero">
     <div class="coach-top"><span class="coach-title">${ui.month}월 예산${bf.own === false && bf.from ? ` · ${monthOf(bf.from)}월 예산 이어 쓰는 중` : level}</span>${pill}</div>
     <div class="coach-msg">${p.current || p.past ? esc(message(p)) : '아직 시작 전인 달이에요.'}</div>
@@ -190,19 +192,21 @@ function historyCard(ui, p, ctx) {
 const mw = (v) => `${Math.round(v / 10000).toLocaleString('ko-KR')}만원`;
 const ym = (k) => `${k.slice(2, 4)}.${Number(k.slice(5))}`;
 
-function nowCard(ui, ctx, bf) {
+function nowCard(ui, ctx, bf, p) {
   const M = ui.month;
   const k = ymKey(ui.year, ui.month);
   const spent = ctx.mx.get(k)?.total || 0;
   const limit = totalOf(bf.list);
   let monthSub;
+  const fc = p?.current ? p.total.forecast : null;
   if (!limit) monthSub = '월 예산을 정하면 여기서 남은 돈을 바로 볼 수 있어요.';
   else if (spent > limit) monthSub = `${mw(spent - limit)} 넘었어요.`;
   else monthSub = `${mw(limit - spent)} 남았어요.`;
+  if (limit && fc != null) monthSub += fc > limit ? ` 이 속도면 월말 ${mw(fc)}으로 ${mw(fc - limit)} 넘겨요.` : ` 이 속도면 월말 ${mw(fc)}이에요.`;
   const monthBlk = `<div class="now-blk">
     <div class="now-top"><span>${M}월 실지출${lumpOn() ? ' <small>목돈 빼고</small>' : ''}</span><button class="chip sm" data-act="setMonth">${limit ? '예산 고치기' : '예산 정하기'}</button></div>
     <div class="now-amt"><b class="num ${limit && spent > limit ? 'exp' : ''}">${won(spent)}</b>${limit ? `<span class="mut num"> / ${won(limit)}</span>` : ''}</div>
-    ${limit ? pbar(spent, limit, null, spent > limit ? 'over' : spent > limit * 0.9 ? 'warn' : 'track') : ''}
+    ${limit ? pbar(spent, limit, p?.current ? p.total.expected : null, p?.total?.status || (spent > limit ? 'over' : 'track')) : ''}
     <div class="s">${esc(monthSub)}</div></div>`;
 
   const L = lumpNow(k);
@@ -234,15 +238,17 @@ function nowCard(ui, ctx, bf) {
   // The whole year at once: 12 monthly budgets plus the lump budget, against what has gone out so far.
   let yearLine = '';
   if (L && limit && L.cycle.elapsed) {
-    let planYear = L.yearly, planSoFar = L.accrued, used = L.spent;
+    // Up to today: earlier months in full, this month by the share of its days gone (lump money the same way).
+    const w = p?.current ? p.w : 1;
+    let planYear = L.yearly, planSoFar = Math.round((L.yearly / 12) * (L.cycle.elapsed - 1 + w)), used = L.spent;
     L.cycle.months.forEach((mk, i) => {
       const t = totalOf(budgetsFor(Number(mk.slice(0, 4)), Number(mk.slice(5))).list) || limit;
       planYear += t;
-      if (i < L.cycle.elapsed) { planSoFar += t; used += ctx.mx.get(mk)?.total || 0; }
+      if (i < L.cycle.elapsed) { planSoFar += i === L.cycle.elapsed - 1 ? Math.round(t * w) : t; used += ctx.mx.get(mk)?.total || 0; }
     });
     const gap = planSoFar - used;
     yearLine = `<div class="now-year"><div class="now-top"><span>1년 전체 계획</span><span class="num">${mw(planYear)}</span></div>
-      <div class="s">월 예산 12달과 목돈을 더한 금액이에요. 이번 달까지 계획은 ${mw(planSoFar)}이고 지금까지 ${mw(used)} 썼어요 · <b class="${gap < 0 ? 'exp' : 'good'}">${gap < 0 ? `${mw(-gap)} 초과` : `${mw(gap)} 여유`}</b></div></div>`;
+      <div class="s">월 예산 12달과 목돈을 더한 금액이에요. ${p?.current ? '오늘까지' : `${M}월까지`} 계획은 ${mw(planSoFar)}이고 실제로는 ${mw(used)} 썼어요 · <b class="${gap < 0 ? 'exp' : 'good'}">${gap < 0 ? `${mw(-gap)} 초과` : `${mw(gap)} 여유`}</b></div></div>`;
   }
   return `<div class="card now-card"><h3>한눈에 보기 <span class="h3-note">${realOn('budget') ? '실제 지출 기준' : '모든 지출 기준'}</span></h3>${monthBlk}${lumpBlk}${yearLine}</div>`;
 }
@@ -272,7 +278,7 @@ export function setMonth(ui) {
         // Below the category budgets: shrink them in the same ratio as the total, so the rest keeps its share.
         const old = totalOf(bf.list) || catSum;
         const fit = amount < catSum ? cats.map(([c, v]) => [c, roundBudget((v * amount) / old)]) : cats;
-        await saveBudgets(ui.year, ui.month, amount, fit);
+        await saveBudgets(ui.year, ui.month, amount, fit, { level: null });
         close(); toast(`${M}월 실지출 예산을 ${mw(amount)}으로 정했어요`);
         ui?.rerender?.();
       };
@@ -291,7 +297,9 @@ export function coachView(ui) {
   const k = ymKey(ui.year, ui.month), nowK = ymKey(now.year, now.month);
   const next = shiftMonth(now.year, now.month, 1);
   const hasTotal = budgets.some((b) => !b.categoryId);
-  const top = nowCard(ui, ctx, bf);
+  const due = steadyDue({ tx: viewTx('budget'), year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), fixed: ctx.fixed });
+  const p = hasTotal ? pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: viewTx('budget'), due }) : null;
+  const top = nowCard(ui, ctx, bf, p);
   const buttons = `<div class="form"><button class="btn" data-act="autoBudget">${M}월 예산 자동으로 짜기</button>
     <button class="btn ghost" data-act="editBudget">${bf.own ? `${M}월 예산 고치기` : `${M}월 예산 직접 정하기`}</button>
     ${k === nowK ? `<button class="btn ghost" data-act="autoBudgetNext">${next.month}월 예산 미리 짜기</button>` : ''}</div>`;
@@ -301,7 +309,6 @@ export function coachView(ui) {
       <div class="coach-msg">${lead}</div>
       <div class="coach-legend">예산은 달마다 따로 저장돼요. 정하면 이 화면에서 지금 페이스, 월말 예상, 오늘 더 써도 되는 돈을 알려 드려요.</div></div>${buttons}`;
   }
-  const p = pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: viewTx('budget') });
   // A month that is using an earlier month's budget gets a nudge to make its own.
   let renew = '';
   if (!bf.own && k >= nowK) {
@@ -337,7 +344,7 @@ async function saveBudgets(year, month, total, cats, patch = {}) {
   for (const [c, v] of cats) if (v > 0) await put(c, v);
   for (const [c, b] of old) if (!keep.has(c)) await store.deleteItem('budgets', b.id);
   const cs = coachSettings();
-  await store.saveSettings({ coach: { ...cs, ...patch, plans: { ...(cs.plans || {}), [k]: { total, level: patch.level ?? cs.level ?? null } } } });
+  await store.saveSettings({ coach: { ...cs, ...patch, plans: { ...(cs.plans || {}), [k]: { total, level: 'level' in patch ? patch.level : cs.level ?? null } } } });
 }
 
 function basisText(h, M) {
@@ -353,6 +360,7 @@ const times = (x) => `${x >= 10 ? Math.round(x) : x.toFixed(1)}배`;
 
 /** One line under a category: what it usually costs and how this month differs. */
 function baseText(h, M, r) {
+  if (r.steady) return `지난달 정기 지출(할부금 등) ${won(r.steady)} 포함 · 월평균 ${won(r.detail?.level ?? r.usual)}`;
   if (r.fixed) return `최근 6개월 ${won(r.usual)}`;
   const d = r.detail;
   if (!d || !h.years.length) return `월평균 ${won(r.usual)}`;
@@ -372,8 +380,10 @@ export function autoBudget(ui, target = null) {
         body.innerHTML = `<div class="form"><p class="note">예산을 짜려면 지난 3개월 이상의 지출 기록이 필요해요. 기록이 쌓이면 다시 눌러 주세요.</p></div>`;
         return;
       }
-      const s = suggest(h, level, fixed);
+      const steady = steadyLast({ tx: viewTx('budget'), year: today.year, month: today.month, startDay: ctx.sd });
+      const s = suggest(h, level, fixed, steady);
       const M = today.month;
+      const steadyRows = s.rows.filter((r) => r.steady > 0);
       const basisNote = basisText(h, M);
       const baseLine = (r) => baseText(h, M, r);
       const row = (key, name, sub, amount) => `<div class="li auto-row"><div class="l">${name}<div class="s">${sub}</div></div>
@@ -381,7 +391,7 @@ export function autoBudget(ui, target = null) {
       body.innerHTML = `<div class="form">
         <p class="note">${basisNote}</p>
         <div class="seg levels">${LEVELS.map((l) => `<button class="${l.k === level ? 'on' : ''}" data-l="${l.k}">${l.label}</button>`).join('')}</div>
-        <p class="note">${esc(levelOf(level).desc)}. 고정비는 줄이지 않아요. 분류 옆 고정 표시를 누르면 고정비인지 바꿀 수 있어요.</p></div>
+        <p class="note">${esc(levelOf(level).desc)}. 고정비는 줄이지 않아요. 분류 옆 고정 표시를 누르면 고정비인지 바꿀 수 있어요.${steadyRows.length ? ` 지난달 나간 할부금 같은 정기 지출(${steadyRows.map((r) => `${esc(catName(r.categoryId))} ${man(r.steady)}`).join(', ')})은 줄이지 않고 그대로 넣었어요.` : ''}</p></div>
         <div class="card">${s.rows.map((r) => row(r.categoryId,
           `${esc(catName(r.categoryId))} <button class="tag fixbtn ${r.fixed ? 'on' : ''}" data-fx="${esc(r.categoryId)}">고정</button>`, baseLine(r), r.amount)).join('')}
         ${row('__rest', '그 밖의 분류', `예상 ${won(s.restUsual)}`, s.rest)}
@@ -443,6 +453,9 @@ export function editPlan(ui, opts = {}) {
   const hasHistory = h.months.length >= 3;
   let monthBase = h.usualTotal;
   for (const c of fixed) monthBase += (h.recent.get(c) || 0) - (h.usual.get(c) || 0);
+  // A regular payment that started lately (an installment) adds to the month on top of the usual.
+  const steady = steadyLast({ tx: viewTx('budget'), year: today.year, month: today.month, startDay: ctx.sd });
+  for (const [c, v] of steady) if (!fixed.has(c) && v > baseOf(h, c, fixed)) monthBase += v;
   const restUsual = () => Math.max(0, monthBase - [...vals.keys()].reduce((t, c) => t + baseOf(h, c, fixed), 0));
   const suggestFor = (c) => roundBudget(fixed.has(c) ? baseOf(h, c, fixed) : baseOf(h, c, fixed) * (1 - (level ? levelOf(level).cut : 0)));
 
