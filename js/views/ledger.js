@@ -3,7 +3,8 @@ import * as store from '../store.js';
 import { state, derived, assetName, catName, realOn, realOut, viewTx } from '../store.js';
 import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
 import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
-import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame, MOVE_WORD } from '../parse.js';
+import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame, MOVE_WORD, hasForeign } from '../parse.js';
+import { fxRates, refreshFx } from '../fx.js';
 import { esc, icon, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows } from './common.js';
 import { openEntry, defaultAssetId, pickCategory, pickAsset } from './entry.js';
@@ -245,7 +246,7 @@ function smsContext() {
     merchantCache = { key, smsMap: learnSms(state.tx), merchants: learnMerchants(state.tx), seen };
   }
   return { assets: state.assets, smsMap: merchantCache.smsMap, merchants: merchantCache.merchants, learned: derived().learned, now: new Date(), seen: merchantCache.seen,
-    selfNames: state.settings.selfNames || [], partner: partnerAsset };
+    selfNames: state.settings.selfNames || [], partner: partnerAsset, fx: fxRates() };
 }
 
 /** The account on the other side of a transfer, from the latest transfer that used this account. */
@@ -407,7 +408,8 @@ export function openSms(ui, start = null, opts = {}) {
       i.click();
     };
     // direct: one new message goes straight to the entry form as a draft.
-    const parse = (text, fromFileList = false, direct = false) => {
+    const parse = async (text, fromFileList = false, direct = false) => {
+      if (hasForeign(text)) await refreshFx();
       drafts = buildDrafts(text);
       if (!drafts.length) return toast('결제·이체 내용을 찾지 못했어요. 문자를 그대로 복사했는지, 캡처에 알림이 보였는지 봐 주세요', 3000);
       if (fromFileList) drafts.reverse();
@@ -487,9 +489,11 @@ export function openSms(ui, start = null, opts = {}) {
       const last = pos === steps.length - 1;
       const isTransfer = d.type === 'transfer';
       const pickBtn = (field, label, id, name) => `<div class="field"><label>${label}</label><button class="pick ${id ? '' : 'empty'}" data-pick="${field}">${esc(id ? name : (field === 'categoryId' ? '분류 고르기' : '자산 고르기'))}</button></div>`;
-      const note = d.like ? '같은 금액이 10분 안에 이미 있어요. 문자와 알림으로 두 번 온 것 같으면 건너뛰세요.'
+      const fx = d.foreign ? (d.foreign.rate ? `${d.foreign.cur} ${d.foreign.amt}를 1${d.foreign.cur === 'USD' ? '달러' : ' ' + d.foreign.cur}에 ${d.foreign.rate.toLocaleString('ko-KR')}원으로 바꿨어요. 카드사가 청구하는 원화와 조금 다를 수 있어요.` : `${d.foreign.cur} ${d.foreign.amt} 결제예요. 환율을 가져오지 못해서 원화 금액을 넣어 주세요.`) : '';
+      const note0 = d.like ? '같은 금액이 10분 안에 이미 있어요. 문자와 알림으로 두 번 온 것 같으면 건너뛰세요.'
         : d.auto ? d.auto
         : pos === 0 ? `${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}알림 내용으로 종류와 자산을 골라 두었어요.${skippedDups ? ` 이미 적은 문자 ${skippedDups}건은 뺐어요.` : ''}` : '';
+      const note = [note0, fx].filter(Boolean).join(' ');
       body.innerHTML = `<div class="form entry-form ${d.type}">
         ${note ? `<p class="note">${esc(note)}</p>` : ''}
         <div class="typeseg outline">${[['income', '수입'], ['expense', '지출'], ['transfer', '이체']].map(([k, l]) => `<button type="button" class="${k} ${d.type === k ? 'on' : ''}" data-dtype="${k}">${l}</button>`).join('')}</div>

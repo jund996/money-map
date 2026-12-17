@@ -114,7 +114,22 @@ function markTime(text) {
 const SCREEN_NOISE = /^(\d{1,2}:\d{2}|[\d\s%.]+|5G|LTE|4G|SOS|Wi-?Fi|알림\s*센터|알림|지우기|모두\s*지우기|더\s*보기|옵션|열기|보기|닫기|읽음|답장|공유|삭제|간략히\s*보기|\d+개의?\s*알림.*|\d{1,2}월\s*\d{1,2}일.*|잠금.*|밀어서.*|손전등|카메라|.*요일)$/;
 export const MONEY_WORD = /(승인|결제|입금|출금|이체|보냈|받았|송금|사용|취소|환불|충전|인출|지급|들어왔|나갔)/;
 const APP_NAME = /(토스|뱅크|은행|카드|페이|pay|증권|sol|kb|신한|우리|하나|농협|nh|카카오|미래에셋|국민|삼성|현대|롯데|bc|씨티|ibk|기업|새마을|우체국|메시지|wallet|지갑)/i;
+// Amounts in another currency: "USD 12.99", "12.99 USD", "$12.99", "12.99달러".
+const CODES = 'USD|EUR|JPY|GBP|CNY|HKD|SGD|AUD|CAD|CHF|THB|VND|TWD|PHP|IDR|MYR|NZD';
+const NUM = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)';
+const FOREIGN = new RegExp(`(?:\\b(${CODES})\\s*${NUM})|(?:${NUM}\\s*(${CODES})\\b)|(US\\$|\\$|€|£|¥)\\s*${NUM}|${NUM}\\s*(달러|엔|유로|위안|파운드)`, 'i');
+const SIGN_CUR = { 'US$': 'USD', $: 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', 달러: 'USD', 엔: 'JPY', 유로: 'EUR', 위안: 'CNY', 파운드: 'GBP' };
+export const hasForeign = (text) => FOREIGN.test(String(text || ''));
+/** "USD 12.99" -> { cur: 'USD', amt: 12.99 }, or null. */
+export function foreignAmount(text) {
+  const m = String(text || '').match(FOREIGN);
+  if (!m) return null;
+  const [cur, n] = m[1] ? [m[1].toUpperCase(), m[2]] : m[4] ? [m[4].toUpperCase(), m[3]] : m[5] ? [SIGN_CUR[m[5].toUpperCase()] || SIGN_CUR[m[5]], m[6]] : [SIGN_CUR[m[8]], m[7]];
+  const amt = Number(String(n).replace(/,/g, ''));
+  return cur && amt > 0 ? { cur, amt } : null;
+}
 const HAS_WON = /(\d[\d,.]*\s*원|₩\s*\d)/;
+const HAS_MONEY = { test: (t) => HAS_WON.test(t) || FOREIGN.test(t) };
 
 /** Does this text come from a screenshot of notifications rather than a copied text message? */
 export function looksLikeShot(text) {
@@ -175,7 +190,7 @@ export function notifBlocks(text, now = new Date()) {
   // With no headers found, fall back to blank lines and [Web발신] like a pasted message.
   const list = blocks.some((b) => b.head) ? blocks : splitMessages(lines.join('\n')).map((t) => ({ lines: t.split('\n'), at: base }));
   return list.map((b) => ({ text: b.lines.join('\n'), at: b.at }))
-    .filter((b) => HAS_WON.test(b.text) && MONEY_WORD.test(b.text));
+    .filter((b) => HAS_MONEY.test(b.text) && MONEY_WORD.test(b.text));
 }
 
 /** Any paste, text messages or screenshot text -> [{ text, at }]. */
@@ -226,11 +241,21 @@ export function parseSms(text, ctx = {}) {
     amount = Number((m[1] || m[2]).replace(/[,.\s]/g, ''));
     break;
   }
+  // Paid in another currency: turn it into won with the day's rate. With no rate the amount stays empty to fill in.
+  let foreign = null;
+  if (!Number.isFinite(amount)) {
+    foreign = foreignAmount(body);
+    if (foreign) {
+      const rate = ctx.fx?.[foreign.cur] || null;
+      foreign.rate = rate;
+      amount = rate ? Math.round(foreign.amt * rate) : 0;
+    }
+  }
   if (!Number.isFinite(amount)) {
     const m = body.match(/(\d{1,3}(?:,\d{3})+)/);
     if (m) amount = Number(m[1].replace(/,/g, ''));
   }
-  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (!Number.isFinite(amount) || (amount <= 0 && !foreign)) return null;
 
   const cancel = /취소|환불/.test(body);
   const income = isIncoming(body);
@@ -290,7 +315,12 @@ export function parseSms(text, ctx = {}) {
   if (known) { content = known.content || merchant; categoryId = known.categoryId || null; }
   if (!categoryId && ctx.learned && content) categoryId = ctx.learned.get(type + '|' + normKey(content)) || null;
 
-  return { type, amount: cancel ? -amount : amount, date, time, content, assetId, categoryId, sms: raw, dir: income ? 'in' : 'out', shop: merchant };
+  const out = { type, amount: cancel ? -amount : amount, date, time, content, assetId, categoryId, sms: raw, dir: income ? 'in' : 'out', shop: merchant };
+  if (foreign) {
+    out.foreign = foreign;
+    out.memo = `${foreign.cur} ${foreign.amt.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(foreign.amt) ? 0 : 2, maximumFractionDigits: 2 })}${foreign.rate ? ` (환율 ${foreign.rate.toLocaleString('ko-KR')}원)` : ''}`;
+  }
+  return out;
 }
 
 /**

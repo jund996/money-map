@@ -1,4 +1,6 @@
 // App shell: tabs, shared view state, rendering and actions.
+import { hasForeign } from './parse.js';
+import { refreshFx } from './fx.js';
 import * as store from './store.js';
 import { state } from './store.js';
 import { requestPersist } from './db.js';
@@ -142,7 +144,10 @@ async function checkInbox() {
     if (age < 15000 && age > -60000) { setTimeout(checkInbox, Math.min(16000, 15500 - age)); return; }
     const nums = items.map((i) => i.number);
     const done = () => closeIssues(conf, nums);
-    ledger.autoImport(ui, items.map((i) => i.text).join('\n'), { onSaved: done, onNone: done });
+    const text = items.map((i) => i.text).join('\n');
+    if (hasForeign(text)) await refreshFx();
+    if (document.querySelector('.sheet-bg')) return;
+    ledger.autoImport(ui, text, { onSaved: done, onNone: done });
   } catch (e) {
     if (e.status === 401 && !inboxWarned) { inboxWarned = true; toast('알림 받는 곳의 토큰을 확인해 주세요 (더보기 → 문자·알림 자동 입력)', 3500); }
   } finally {
