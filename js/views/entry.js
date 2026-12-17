@@ -67,7 +67,7 @@ function gridPicker(title, { sections, selected, onPick, onEdit, onAdd, onClose 
   }, { onClose, action: { label: '편집', onClick: () => onEdit(() => document.querySelectorAll('.sheet-body').forEach((b) => b._redraw?.())) } });
 }
 
-function pickCategory(type, selected, onPick, onClose) {
+export function pickCategory(type, selected, onPick, onClose) {
   gridPicker('분류', {
     selected, onPick, onClose,
     // Hidden categories stay out of the grid unless the entry already uses one.
@@ -83,7 +83,7 @@ function pickCategory(type, selected, onPick, onClose) {
   });
 }
 
-function pickAsset(selected, onPick, onClose) {
+export function pickAsset(selected, onPick, onClose) {
   const { groupById } = derived();
   gridPicker('자산', {
     selected, onPick, onClose,

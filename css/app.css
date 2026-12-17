@@ -123,6 +123,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .sheet-head { position: sticky; top: 0; background: var(--bg); display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 4px; z-index: 2; }
 .sheet-head h2 { font-size: 15px; margin: 0; }
 .sheet-head .btn-text { color: var(--accent); font-weight: 600; padding: 8px; }
+.sheet-head .btn-text.counter { color: var(--sub); pointer-events: none; font-variant-numeric: tabular-nums; }
 @keyframes up { from { transform: translateY(30px); opacity: .6; } to { transform: none; opacity: 1; } }
 @keyframes fade { from { opacity: 0; } }
 

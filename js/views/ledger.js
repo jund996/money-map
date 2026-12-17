@@ -1,12 +1,12 @@
 // 가계부 tab: daily list, calendar, months of the year, summary. Plus quick entry and text-message paste.
 import * as store from '../store.js';
-import { state, derived, assetName, catName, realOn, realOut, viewTx, sortedCategories } from '../store.js';
+import { state, derived, assetName, catName, realOn, realOut, viewTx } from '../store.js';
 import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
 import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
 import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame, MOVE_WORD } from '../parse.js';
 import { esc, icon, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows } from './common.js';
-import { openEntry, defaultAssetId, assetOptions } from './entry.js';
+import { openEntry, defaultAssetId, pickCategory, pickAsset } from './entry.js';
 
 const VIEWS = [['daily', '일일'], ['calendar', '달력'], ['monthly', '월별'], ['summary', '요약']];
 
@@ -418,10 +418,6 @@ export function openSms(ui, start = null, opts = {}) {
       }
       drawList();
     };
-    const catOptions = (type, selected) => {
-      const list = sortedCategories(type).filter((c) => !c.hidden || c.id === selected);
-      return `<option value="">미분류</option>` + list.map((c) => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-    };
     // Changing the kind keeps the account the notification was about on the right side.
     const setType = (d, type) => {
       if (d.type === type) return;
@@ -437,69 +433,116 @@ export function openSms(ui, start = null, opts = {}) {
       }
       d.type = type;
     };
+    // One draft at a time: save or skip, then the next one opens. The header shows 1/3.
+    let steps = [];
+    let pos = 0;
+    let savedN = 0;
+    let skippedDups = 0;
+    const amtFmt = (n) => (n ? Math.abs(n).toLocaleString('ko-KR') : '');
+    const WD = ['일', '월', '화', '수', '목', '금', '토'];
+    const wdOf = (s) => { const x = new Date(s + 'T00:00:00'); return Number.isNaN(x.getTime()) ? '' : `(${WD[x.getDay()]})`; };
+    const counter = () => {
+      const btn = body.closest('.sheet')?.querySelector('.sheet-head [data-action]');
+      if (!btn) return;
+      btn.style.visibility = steps.length ? 'visible' : 'hidden';
+      btn.classList.add('counter');
+      btn.onclick = null;
+      btn.textContent = steps.length ? `${Math.min(pos + 1, steps.length)}/${steps.length}` : '';
+    };
     const drawList = () => {
-      const dups = drafts.filter((d) => d.dup && !d.like).length;
-      const likes = drafts.filter((d) => d.like).length;
-      body.innerHTML = `<div class="form"><p class="note">${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}종류와 자산을 알림 내용으로 골라 두었어요. 맞는지 보고 저장하세요.${dups ? ` 이미 적은 문자 ${dups}건은 빼 두었어요.` : ''}${likes ? ` 같은 금액이 10분 안에 이미 있는 ${likes}건도 빼 두었어요. 문자와 알림으로 두 번 온 것 같아요. 따로 쓴 거라면 체크해 주세요.` : ''}</p>
-        ${drafts.map((d, i) => `<div class="card draft-card" style="margin:0 0 8px">
-          <div class="li"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-keep="${i}" ${d.keep ? 'checked' : ''}>
-            <div class="l"><b>${esc(d.shop || d.content || (d.type === 'transfer' ? '내 통장끼리 이체' : '알림'))}</b><div class="s">${d.like ? '같은 금액이 이미 있어요' : d.dup ? '이미 적은 문자' : d.auto ? esc(d.auto) : d.keep ? '저장할게요' : '저장하지 않아요'}</div></div></label>
-            <div class="r num ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${won(d.amount)}</div></div>
-          <div class="typeseg outline" style="margin:0 12px 6px">${[['income', '수입'], ['expense', '지출'], ['transfer', '이체']].map(([k, l]) => `<button type="button" class="${k} ${d.type === k ? 'on' : ''}" data-dtype="${i}" data-v="${k}">${l}</button>`).join('')}</div>
-          ${d.type === 'transfer'
-            ? `<div class="field" style="border-top:1px solid var(--line)"><label>보낸 자산</label><select data-from="${i}">${assetOptions(d.assetId, { allowEmpty: true, emptyLabel: '고르세요' })}</select></div>
-               <div class="field" style="border-top:1px solid var(--line)"><label>받은 자산</label><select data-to="${i}">${assetOptions(d.toAssetId, { allowEmpty: true, emptyLabel: '고르세요' })}</select></div>`
-            : `<div class="field" style="border-top:1px solid var(--line)"><label>자산</label><select data-asset="${i}">${assetOptions(d.assetId)}</select></div>
-               <div class="field" style="border-top:1px solid var(--line)"><label>분류</label><select data-cat="${i}">${catOptions(d.type, d.categoryId)}</select></div>`}
-          <div class="field" style="border-top:1px solid var(--line)"><label>내용</label><input data-content="${i}" value="${esc(d.content || '')}" placeholder="${d.type === 'transfer' ? '내 통장끼리 이체' : '무엇을 샀나요'}"></div>
-          <div class="field" style="border-top:1px solid var(--line)"><label>금액</label><input data-amt="${i}" inputmode="numeric" value="${won(Math.abs(d.amount))}"></div>
-          <div class="field" style="border-top:1px solid var(--line)"><label>날짜</label><div style="display:flex;gap:6px"><input type="date" data-date="${i}" value="${d.date}" style="flex:1.4"><input type="time" data-time="${i}" value="${d.time || ''}" style="flex:1"></div></div>
-          <div class="field" style="border-top:1px solid var(--line)"><label>메모</label><input data-memo="${i}" value="${esc(d.memo || '')}" placeholder="적고 싶은 말"></div>
-        </div>`).join('')}
-        <button class="btn" data-saveall>${drafts.filter((d) => d.keep).length}건 저장</button>
-        <button class="btn ghost" data-back>다시 붙여넣기</button></div>`;
-      body.querySelectorAll('[data-keep]').forEach((c) => c.onchange = () => { drafts[c.dataset.keep].keep = c.checked; drawList(); });
-      body.querySelectorAll('[data-dtype]').forEach((b) => b.onclick = () => { setType(drafts[b.dataset.dtype], b.dataset.v); drawList(); });
-      body.querySelectorAll('[data-asset]').forEach((x) => x.onchange = () => { drafts[x.dataset.asset].assetId = x.value; });
-      body.querySelectorAll('[data-from]').forEach((x) => x.onchange = () => { drafts[x.dataset.from].assetId = x.value || null; });
-      body.querySelectorAll('[data-to]').forEach((x) => x.onchange = () => { drafts[x.dataset.to].toAssetId = x.value || null; });
-      body.querySelectorAll('[data-cat]').forEach((x) => x.onchange = () => { drafts[x.dataset.cat].categoryId = x.value || null; });
-      body.querySelectorAll('[data-content]').forEach((x) => x.oninput = () => { drafts[x.dataset.content].content = x.value; });
-      body.querySelectorAll('[data-memo]').forEach((x) => x.oninput = () => { drafts[x.dataset.memo].memo = x.value; });
-      body.querySelectorAll('[data-date]').forEach((x) => x.onchange = () => { if (x.value) drafts[x.dataset.date].date = x.value; });
-      body.querySelectorAll('[data-time]').forEach((x) => x.onchange = () => { drafts[x.dataset.time].time = x.value; });
-      body.querySelectorAll('[data-amt]').forEach((x) => {
-        x.oninput = () => {
-          const n = Number(x.value.replace(/[^\d]/g, ''));
-          const d = drafts[x.dataset.amt];
-          d.amount = d.amount < 0 ? -n : n;
-          x.value = n ? won(n) : '';
-          body.querySelectorAll('.draft-card .r.num')[x.dataset.amt].textContent = won(d.amount);
-        };
+      steps = drafts.filter((d) => d.keep || d.like);
+      skippedDups = drafts.length - steps.length;
+      pos = 0; savedN = 0;
+      if (!steps.length) {
+        counter();
+        body.innerHTML = `<div class="form"><p class="note">이미 적은 문자예요. 새로 넣을 내역이 없어요.</p>
+          ${start?.drafts ? '' : '<button class="btn ghost" data-back>다시 붙여넣기</button>'}</div>`;
+        body.querySelector('[data-back]')?.addEventListener('click', drawInput);
+        return;
+      }
+      drawStep();
+    };
+    const read = (d) => {
+      body.querySelectorAll('[data-f]').forEach((x) => {
+        const k = x.dataset.f;
+        if (k === 'amount') { const n = Number(x.value.replace(/[^\d]/g, '')); d.amount = d.amount < 0 ? -n : n; }
+        else if (k === 'date') { if (x.value) d.date = x.value; }
+        else d[k] = x.value;
       });
-      body.querySelector('[data-back]').onclick = drawInput;
-      body.querySelector('[data-saveall]').onclick = async () => {
-        const keep = drafts.filter((d) => d.keep);
-        if (keep.some((d) => !d.amount)) return toast('금액을 넣어 주세요');
-        const bad = keep.find((d) => d.type === 'transfer' && (!d.assetId || !d.toAssetId || d.assetId === d.toAssetId));
-        if (bad) return toast(bad.assetId && bad.assetId === bad.toAssetId ? '보낸 자산과 받은 자산이 같아요' : '이체의 보낸 자산과 받은 자산을 골라 주세요', 2500);
-        for (const d of keep) {
-          const rest = clean(d);
-          if (d.replaceId) {
-            const old = state.tx.find((e) => e.id === d.replaceId);
-            if (old) {
-              const { categoryId: _c, real: _r, ...base } = old;
-              await store.saveTx({ ...base, type: 'transfer', assetId: rest.assetId, toAssetId: rest.toAssetId, content: rest.content || old.content, sms: rest.sms, sms2: rest.sms2 });
-              continue;
-            }
-          }
-          await store.saveTx(rest);
-        }
-        await learnSelfNames(keep);
+    };
+    const finish = () => {
+      close();
+      opts.onSaved?.();
+      toast(savedN ? `${savedN}건 저장했어요` : '저장하지 않았어요');
+    };
+    const next = () => {
+      pos += 1;
+      if (pos >= steps.length) return finish();
+      drawStep();
+      body.scrollTop = 0;
+    };
+    const drawStep = () => {
+      counter();
+      const d = steps[pos];
+      const last = pos === steps.length - 1;
+      const isTransfer = d.type === 'transfer';
+      const pickBtn = (field, label, id, name) => `<div class="field"><label>${label}</label><button class="pick ${id ? '' : 'empty'}" data-pick="${field}">${esc(id ? name : (field === 'categoryId' ? '분류 고르기' : '자산 고르기'))}</button></div>`;
+      const note = d.like ? '같은 금액이 10분 안에 이미 있어요. 문자와 알림으로 두 번 온 것 같으면 건너뛰세요.'
+        : d.auto ? d.auto
+        : pos === 0 ? `${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}알림 내용으로 종류와 자산을 골라 두었어요.${skippedDups ? ` 이미 적은 문자 ${skippedDups}건은 뺐어요.` : ''}` : '';
+      body.innerHTML = `<div class="form entry-form ${d.type}">
+        ${note ? `<p class="note">${esc(note)}</p>` : ''}
+        <div class="typeseg outline">${[['income', '수입'], ['expense', '지출'], ['transfer', '이체']].map(([k, l]) => `<button type="button" class="${k} ${d.type === k ? 'on' : ''}" data-dtype="${k}">${l}</button>`).join('')}</div>
+        <div class="fields">
+          <div class="field"><label>날짜</label><div class="datetime">
+            <input type="date" value="${esc(d.date || '')}" data-f="date"><span class="wd" data-wd>${d.date ? wdOf(d.date) : ''}</span>
+            <input type="time" value="${esc(d.time || '')}" data-f="time"></div></div>
+          <div class="field"><label>금액</label><div class="amount-wrap"><input class="amount num" inputmode="numeric" placeholder="0" value="${amtFmt(d.amount)}" data-f="amount" autocomplete="off"><span class="unit">원</span></div></div>
+          ${isTransfer ? '' : pickBtn('categoryId', '분류', d.categoryId, catName(d.categoryId))}
+          ${pickBtn('assetId', isTransfer ? '출금' : '자산', d.assetId, assetName(d.assetId))}
+          ${isTransfer ? pickBtn('toAssetId', '입금', d.toAssetId, assetName(d.toAssetId)) : ''}
+          <div class="field"><label>내용</label><input value="${esc(d.content || '')}" data-f="content" placeholder="${isTransfer ? '내 통장끼리 이체' : (d.shop ? esc(d.shop) : '무엇을 샀나요')}" autocomplete="off"></div>
+        </div>
+        <div class="fields"><div class="field memo"><textarea data-f="memo" rows="1" placeholder="메모">${esc(d.memo || '')}</textarea></div></div>
+        <button class="btn save ${d.type}" data-save>${last ? '저장' : '저장하고 다음'}</button>
+        <button class="btn ghost" data-skip>${last ? '건너뛰고 닫기' : '건너뛰기'}</button>
+        ${d.sms ? `<p class="note">받은 알림: ${esc(d.sms.replace(/\s+/g, ' ').slice(0, 140))}</p>` : ''}
+        ${start?.drafts || pos ? '' : '<button class="btn ghost" data-back>다시 붙여넣기</button>'}
+      </div>`;
+      body.querySelectorAll('[data-dtype]').forEach((b) => b.onclick = () => { read(d); setType(d, b.dataset.dtype); drawStep(); });
+      const dateIn = body.querySelector('[data-f="date"]');
+      dateIn.onchange = () => { body.querySelector('[data-wd]').textContent = dateIn.value ? wdOf(dateIn.value) : ''; };
+      const amtIn = body.querySelector('[data-f="amount"]');
+      amtIn.oninput = () => { const n = Number(amtIn.value.replace(/[^\d]/g, '')); amtIn.value = n ? n.toLocaleString('ko-KR') : ''; };
+      body.querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => {
+        read(d);
+        const field = b.dataset.pick;
+        const choose = (id) => { d[field] = id; drawStep(); };
+        const refresh = () => { if (body.isConnected && steps[pos] === d) drawStep(); };
+        if (field === 'categoryId') pickCategory(d.type, d.categoryId, choose, refresh);
+        else pickAsset(d[field], choose, refresh);
+      });
+      body.querySelector('[data-skip]').onclick = next;
+      body.querySelector('[data-back]')?.addEventListener('click', () => { steps = []; counter(); drawInput(); });
+      body.querySelector('[data-save]').onclick = async () => {
+        read(d);
+        if (!d.amount) return toast('금액을 넣어 주세요');
+        if (!d.date) return toast('날짜를 넣어 주세요');
+        if (d.type === 'transfer') {
+          if (!d.assetId || !d.toAssetId) return toast('출금 자산과 입금 자산을 골라 주세요', 2500);
+          if (d.assetId === d.toAssetId) return toast('출금 자산과 입금 자산이 같아요');
+        } else if (!d.assetId) return toast('자산을 골라 주세요');
+        const rest = clean(d);
+        const old = d.replaceId ? state.tx.find((e) => e.id === d.replaceId) : null;
+        if (old) {
+          const { categoryId: _c, real: _r, ...base } = old;
+          await store.saveTx({ ...base, type: 'transfer', assetId: rest.assetId, toAssetId: rest.toAssetId, content: rest.content || old.content, sms: rest.sms, sms2: rest.sms2 });
+        } else await store.saveTx(rest);
+        await learnSelfNames([d]);
         merchantCache = null;
-        close();
-        opts.onSaved?.();
-        toast(`${keep.length}건 저장했어요`);
+        savedN += 1;
+        if (!last) toast('저장했어요', 1200);
+        next();
       };
     };
     drawInput();
