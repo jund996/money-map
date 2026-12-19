@@ -1,6 +1,6 @@
 // 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
 import * as store from '../store.js';
-import { state, catName, sortedCategories, viewTx, realOn, lumpOn, lumpCats } from '../store.js';
+import { state, catName, sortedCategories, viewTx, realOn, realOut as realOutMap, lumpOn, lumpCats } from '../store.js';
 import { lumpNow } from './lump.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
@@ -192,6 +192,26 @@ function historyCard(ui, p, ctx) {
 const mw = (v) => `${Math.round(v / 10000).toLocaleString('ko-KR')}만원`;
 const ym = (k) => `${k.slice(2, 4)}.${Number(k.slice(5))}`;
 
+/** One line over the month's figure: what went to 목돈 this month, by category, biggest first. */
+function lumpOutLine(k, sd) {
+  if (!lumpOn()) return '';
+  const cats = lumpCats();
+  const x = realOn('budget') ? realOutMap() : null;
+  const by = new Map();
+  let sum = 0;
+  for (const e of state.tx) {
+    if (e.type !== 'expense' || !cats.has(e.categoryId || 'none') || (x && x.has(e.id))) continue;
+    const p = periodOf(e.date, sd);
+    if (ymKey(p.year, p.month) !== k) continue;
+    const c = e.categoryId || 'none';
+    by.set(c, (by.get(c) || 0) + e.amount);
+    sum += e.amount;
+  }
+  if (!sum) return '<div class="now-lump mut">목돈으로 뺀 지출은 아직 없어요</div>';
+  const parts = [...by].sort((a, b) => b[1] - a[1]).map(([c, v]) => `${esc(catName(c === 'none' ? null : c))} ${man(v)}`);
+  return `<div class="now-lump">목돈으로 뺀 ${man(sum)}: ${parts.join(' · ')}</div>`;
+}
+
 function nowCard(ui, ctx, bf, p) {
   const M = ui.month;
   const k = ymKey(ui.year, ui.month);
@@ -203,8 +223,10 @@ function nowCard(ui, ctx, bf, p) {
   else if (spent > limit) monthSub = `${mw(spent - limit)} 넘었어요.`;
   else monthSub = `${mw(limit - spent)} 남았어요.`;
   if (limit && fc != null) monthSub += fc > limit ? ` 이 속도면 월말 ${mw(fc)}으로 ${mw(fc - limit)} 넘겨요.` : ` 이 속도면 월말 ${mw(fc)}이에요.`;
+  const lumpLine = lumpOutLine(k, ctx.sd);
   const monthBlk = `<div class="now-blk">
     <div class="now-top"><span>${M}월 실지출${lumpOn() ? ' <small>목돈 빼고</small>' : ''}</span><button class="chip sm" data-act="setMonth">${limit ? '예산 고치기' : '예산 정하기'}</button></div>
+    ${lumpLine}
     <div class="now-amt"><b class="num ${limit && spent > limit ? 'exp' : ''}">${won(spent)}</b>${limit ? `<span class="mut num"> / ${won(limit)}</span>` : ''}</div>
     ${limit ? pbar(spent, limit, p?.current ? p.total.expected : null, p?.total?.status || (spent > limit ? 'over' : 'track')) : ''}
     <div class="s">${esc(monthSub)}</div></div>`;
