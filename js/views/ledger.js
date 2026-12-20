@@ -6,7 +6,7 @@ import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKey
 import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame, MOVE_WORD, hasForeign } from '../parse.js';
 import { fxRates, refreshFx } from '../fx.js';
 import { esc, icon, sheet, toast } from '../ui.js';
-import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows } from './common.js';
+import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows, syncedNote } from './common.js';
 import { openEntry, defaultAssetId, pickCategory, pickAsset } from './entry.js';
 
 const VIEWS = [['daily', '일일'], ['calendar', '달력'], ['monthly', '월별'], ['summary', '요약']];
@@ -545,7 +545,9 @@ export function openSms(ui, start = null, opts = {}) {
         await learnSelfNames([d]);
         merchantCache = null;
         savedN += 1;
-        if (!last) toast('저장했어요', 1200);
+        const fixed = syncedNote();
+        if (fixed) toast(fixed, 2500);
+        else if (!last) toast('저장했어요', 1200);
         next();
       };
     };

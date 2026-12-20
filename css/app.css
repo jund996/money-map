@@ -335,3 +335,11 @@ button.coach-amt { display: flex; align-items: baseline; gap: 2px; width: 100%; 
 .tchart .tz.up { fill: var(--expense); } .tchart .tz.down { fill: var(--income); }
 .tchart .tx { font-size: 8px; }
 .group-move { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 16px 2px; border-bottom: 1px solid var(--line); }
+
+/* 순자산 추이 (자산 tab) */
+.net-card { cursor: pointer; }
+.net-chart .na { fill: var(--accent-soft); stroke: none; }
+.net-chart .lv { stroke: var(--accent); }
+.net-chart .dv { fill: var(--accent); }
+.net-card .net-sync { font-size: 11px; color: var(--muted); padding: 2px 10px 8px; }
+.net-card .coach-grid { margin: 6px 10px 0; }

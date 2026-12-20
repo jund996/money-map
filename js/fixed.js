@@ -1,0 +1,132 @@
+// 고정지출·구독: payments that come back every month (or every year), found from past entries. Pure functions, no DOM.
+import { parseYmd, addDays, ymd } from './util.js';
+import { normText } from './real.js';
+
+/** Names that mark a subscription. */
+export const SUB_WORDS = /넷플릭스|netflix|유튜브|youtube|디즈니|disney|티빙|tving|웨이브|wavve|왓챠|watcha|쿠팡플레이|와우|멜론|melon|지니뮤직|플로|스포티파이|spotify|애플|apple|icloud|아이클라우드|구글|google|chatgpt|openai|claude|anthropic|노션|notion|어도비|adobe|microsoft|마이크로소프트|네이버플러스|멤버십|구독|정기결제|밀리의서재|리디|윌라|듀오링고|닌텐도|playstation|xbox/i;
+/** Names that mark a fixed cost: insurance, phone, rent, loans, installments, fees. */
+export const FIXED_WORDS = /보험|통신|휴대폰|핸드폰|인터넷|skt|에스케이텔|lg유플|유플러스|관리비|월세|대출|이자|할부|렌탈|정수기|학원|어린이집|유치원|도시가스|가스|전기|수도|아파트|기부|후원|회비|적금|상환|교육비|공과금|세금/i;
+
+const DAY = 86400000;
+const gap = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / DAY);
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  if (!s.length) return 0;
+  const h = s.length >> 1;
+  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+};
+const spread = (xs) => { const m = median(xs); return m > 0 ? (Math.max(...xs) - Math.min(...xs)) / m : 0; };
+
+/** Which payments belong together: an app repeat item, or the same description. */
+export function groupKey(e) {
+  if (e.recurringId) return 'r:' + e.recurringId;
+  const t = normText(e.content || e.shop || '');
+  return t.length >= 2 ? 't:' + t : null;
+}
+
+/** Split one description's payments by amount: 9,900 and 49,000 under the same name are two different things. */
+function byAmount(list, tol) {
+  const sorted = [...list].sort((a, b) => a.amount - b.amount);
+  const out = [];
+  for (const e of sorted) {
+    const c = out[out.length - 1];
+    if (c && e.amount <= c.min * (1 + tol)) c.list.push(e);
+    else out.push({ min: e.amount, list: [e] });
+  }
+  return out.map((c) => c.list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)));
+}
+
+/** The first payment of each calendar month, oldest first. */
+function firstPerMonth(list) {
+  const seen = new Map();
+  for (const e of list) { const m = e.date.slice(0, 7); if (!seen.has(m)) seen.set(m, e); }
+  return [...seen.values()];
+}
+
+/** The same day of the month, `n` months on (the 31st becomes the month's last day). */
+function plusMonths(date, n) {
+  const d = parseYmd(date);
+  const day = d.getDate();
+  const t = new Date(d.getFullYear(), d.getMonth() + n, 1);
+  const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  t.setDate(Math.min(day, last));
+  return ymd(t);
+}
+
+/**
+ * Regular payments among expense entries, as of `today` ('YYYY-MM-DD').
+ * - Monthly: paid in 3 or more months of the last 13, at most about once a month, a month apart.
+ *   A name that says what it is (넷플릭스, 보험료, 관리비) or an app repeat item may change price by up to 30%;
+ *   any other name must keep the same amount (within 5%) and come every 20 to 40 days.
+ * - Yearly: a subscription or fixed-cost name paid twice or more about a year apart.
+ * Options: catName(id) -> category name (to read 구독 or 보험 from the category), hide: Set of keys to leave out.
+ * Returns { items, hidden, monthly, sub, fixed, upcoming }: items newest-paid first with
+ * { key, name, categoryId, assetId, kind 'sub'|'fixed', cadence 'month'|'year', amount, monthly, last, next, active,
+ *   count, months, change {from, to, date} | null, ids }.
+ */
+export function findRegular(tx, { today, catName = () => '', hide = new Set() } = {}) {
+  const from13 = addDays(today, -400), from26 = addDays(today, -800);
+  const groups = new Map();
+  for (const e of tx) {
+    if (e.type !== 'expense' || !(e.amount > 0) || !e.date || e.date > today || e.date < from26) continue;
+    const k = groupKey(e);
+    if (!k) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  const items = [];
+  for (const [k, all] of groups) {
+    const latest = all.reduce((a, b) => (b.date > a.date ? b : a));
+    const name = latest.content || latest.shop || '';
+    const label = `${name} ${catName(latest.categoryId)}`;
+    const subWord = SUB_WORDS.test(label) || /구독/.test(catName(latest.categoryId));
+    const fixedWord = FIXED_WORDS.test(label);
+    const known = subWord || fixedWord || k.startsWith('r:');
+    // A plain name used for many other payments too (점심, 편의점) is everyday spending, not a regular one.
+    const groupRecent = all.filter((e) => e.date >= from13).length;
+    byAmount(all, known ? 0.3 : 0.05).forEach((list, ci) => {
+      const recent = list.filter((e) => e.date >= from13);
+      let cadence = null;
+      const months = firstPerMonth(recent);
+      if (months.length >= 3 && recent.length <= months.length * (known ? 1.5 : 1.2) && (known || groupRecent <= months.length * 2)) {
+        const gaps = months.slice(1).map((e, i) => gap(months[i].date, e.date));
+        const amounts = months.slice(-4).map((e) => e.amount);
+        if (known ? median(gaps) >= 25 && median(gaps) <= 35 : gaps.every((g) => g >= 20 && g <= 40) && spread(amounts) <= 0.05) cadence = 'month';
+      }
+      if (!cadence && (subWord || fixedWord) && list.length >= 2 && list.length <= 3) {
+        const gaps = list.slice(1).map((e, i) => gap(list[i].date, e.date));
+        if (gaps.every((g) => g >= 340 && g <= 390) && spread(list.map((e) => e.amount)) <= 0.15) cadence = 'year';
+      }
+      if (!cadence) return;
+      const use = cadence === 'month' ? months : list;
+      const last = use[use.length - 1];
+      const amount = last.amount;
+      // The latest price change in the last half year, if any.
+      let change = null;
+      for (let i = use.length - 1; i > 0; i--) {
+        if (use[i].date < addDays(today, -183)) break;
+        if (Math.abs(use[i].amount - use[i - 1].amount) > use[i - 1].amount * 0.01) { change = { from: use[i - 1].amount, to: use[i].amount, date: use[i].date }; break; }
+      }
+      const next = cadence === 'month' ? plusMonths(last.date, 1) : plusMonths(last.date, 12);
+      const active = gap(last.date, today) <= (cadence === 'month' ? 48 : 400);
+      const monthly = cadence === 'month' ? median(use.slice(-3).map((e) => e.amount)) : amount / 12;
+      items.push({
+        key: `${k}#${ci}`, group: k, name, categoryId: last.categoryId || null, assetId: last.assetId || null,
+        kind: subWord && !fixedWord ? 'sub' : fixedWord ? 'fixed' : amount <= 30000 ? 'sub' : 'fixed',
+        cadence, amount, monthly: Math.round(monthly), last: last.date, next, active,
+        count: list.length, months: cadence === 'month' ? months.length : list.length, change,
+        ids: list.map((e) => e.id),
+      });
+    });
+  }
+  items.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.monthly - a.monthly));
+  const shown = items.filter((x) => !hide.has(x.group));
+  const hidden = items.filter((x) => hide.has(x.group));
+  const on = shown.filter((x) => x.active);
+  const sum = (xs) => xs.reduce((t, x) => t + x.monthly, 0);
+  // Due in today's calendar month and not paid yet this month (late == its day has passed).
+  const ym = today.slice(0, 7);
+  const upcoming = on.filter((x) => x.next.slice(0, 7) === ym && x.last.slice(0, 7) !== ym)
+    .map((x) => ({ ...x, late: x.next <= today })).sort((a, b) => (a.next < b.next ? -1 : 1));
+  return { items: shown, hidden, monthly: sum(on), sub: sum(on.filter((x) => x.kind === 'sub')), fixed: sum(on.filter((x) => x.kind === 'fixed')), upcoming };
+}

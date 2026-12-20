@@ -1,5 +1,5 @@
 // Pieces shared by several screens.
-import { state, assetName, catName, realOn, realOut } from '../store.js';
+import { state, assetName, catName, realOn, realOut, takeSynced } from '../store.js';
 import { won, weekday } from '../util.js';
 import { esc, icon } from '../ui.js';
 
@@ -114,4 +114,11 @@ export function donut(rows, total, size = 180) {
   return `<svg width="${size}" height="${size}" role="img" aria-label="분류별 비율">${segs}
     <text x="${cx}" y="${cx - 4}" text-anchor="middle" font-size="12" fill="var(--sub)">합계</text>
     <text x="${cx}" y="${cx + 16}" text-anchor="middle" font-size="15" font-weight="700" fill="var(--text)">${won(total)}</text></svg>`;
+}
+
+/** One line about balances the last save set from a bank notification, or ''. */
+export function syncedNote() {
+  const s = takeSynced();
+  if (!s.length) return '';
+  return s.map((x) => `${x.name} 잔액을 알림대로 ${won(x.balance)}원으로 맞췄어요 (${x.diff > 0 ? '+' : ''}${won(x.diff)})`).join('\n');
 }

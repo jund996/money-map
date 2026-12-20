@@ -4,16 +4,22 @@ import { state } from '../store.js';
 import { periodRange, periodOf, shiftMonth, todayYmd } from '../util.js';
 import { coachView, checkView, autoBudget, editPlan, editCat, editTotal, addCat, setMonth } from './coach.js';
 import { editLump, lumpList } from './lump.js';
+import { fixedView, fixedItem, fixedHidden } from './fixed.js';
 
-const VIEWS = [['coach', '예산 코치'], ['check', '점검']];
+const VIEWS = [['coach', '예산 코치'], ['check', '점검'], ['fixed', '고정지출']];
 
 export function render(ui) {
   const v = ui.budgetView || 'coach';
+  const seg = `<div class="seg">${VIEWS.map(([k, l]) => `<button class="${v === k ? 'on' : ''}" data-act="bview" data-v="${k}">${l}</button>`).join('')}</div>`;
+  // 고정지출 is read from all past payments up to today, so it has no month to pick.
+  if (v === 'fixed') {
+    return { html: `<header class="topbar"><div class="topbar-row"><h1>고정지출·구독</h1></div>${seg}</header>${fixedView()}`, actions };
+  }
   const body = v === 'check' ? checkView(ui) : coachView(ui);
   const html = `<header class="topbar">
       <div class="topbar-row"><span style="width:40px"></span>${monthNav(ui)}<span style="width:40px"></span></div>
       ${periodNote(periodRange(ui.year, ui.month, state.settings.monthStartDay))}
-      <div class="seg">${VIEWS.map(([k, l]) => `<button class="${v === k ? 'on' : ''}" data-act="bview" data-v="${k}">${l}</button>`).join('')}</div>
+      ${seg}
     </header>${realBar('budget', yearBack(ui), '최근 1년')}${body}`;
   return { html, actions };
 }
@@ -35,5 +41,7 @@ const actions = {
   addCat: (t, ui) => addCat(ui),
   setMonth: (t, ui) => setMonth(ui),
   editLump: (t, ui) => editLump(ui),
+  fixedItem: (t) => fixedItem(t.dataset.k),
+  fixedHidden: () => fixedHidden(),
   lumpList: (t, ui) => lumpList(ui, `${ui.year}-${String(ui.month).padStart(2, '0')}`),
 };

@@ -6,6 +6,7 @@ import { parseAmount, todayYmd, pad2, addDays } from '../util.js';
 import { normKey } from '../calc.js';
 import { sheet, esc, toast, confirmBox } from '../ui.js';
 import { categories as manageCategories, assetsManage } from './more.js';
+import { syncedNote } from './common.js';
 
 const TYPES = [['income', '수입'], ['expense', '지출'], ['transfer', '이체']];
 const TYPE_LABEL = { income: '수입', expense: '지출', transfer: '이체', adjust: '잔액 수정' };
@@ -233,7 +234,7 @@ export function openEntry(draft = {}) {
       out.ts = tsOld || new Date(`${out.date}T${out.time || '12:00'}:00+09:00`).getTime();
       await store.saveTx(out);
       close();
-      toast(isNew ? '저장했어요' : '고쳤어요');
+      toast(syncedNote() || (isNew ? '저장했어요' : '고쳤어요'), 2500);
     }
 
     draw();

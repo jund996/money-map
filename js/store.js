@@ -3,6 +3,7 @@ import * as db from './db.js';
 import { uid, todayYmd, daysInMonth, pad2 } from './util.js';
 import { balances, learnCategories } from './calc.js';
 import { excluded, BIG_DEFAULT } from './real.js';
+import { smsBalances, balanceAfter } from './networth.js';
 
 export const DEFAULT_SETTINGS = {
   monthStartDay: 1,
@@ -13,6 +14,8 @@ export const DEFAULT_SETTINGS = {
   // 실제 지출 보기, per screen: leave out money that came back and big one-off spending.
   realView: { ledger: false, stats: true, budget: true },
   realBig: BIG_DEFAULT,
+  // 알림 잔액 맞추기: a bank notification that states the balance sets that account's balance.
+  smsBalance: true,
 };
 
 export const state = {
@@ -139,8 +142,13 @@ export async function saveTx(e) {
   const now = Date.now();
   const item = { ...e, id: e.id || uid(), updatedAt: now, createdAt: e.createdAt || now };
   if (!item.ts) item.ts = new Date(`${item.date}T${item.time || '12:00'}:00+09:00`).getTime();
+  const prev = state.tx.find((x) => x.id === item.id) || null;
+  const sync = state.settings.smsBalance !== false && item.type !== 'adjust' && smsBalances(item).length > 0
+    && (!prev || prev.balSync || prev.sms !== item.sms || prev.sms2 !== item.sms2);
+  if (sync) item.balSync = true;
   await db.put('tx', item);
   upsert(state.tx, item);
+  if (sync) await syncSmsBalance(item);
   if (item.assetId && item.type !== 'adjust') await saveSettings({ lastAssetId: item.assetId });
   else changed();
   return item;
@@ -148,8 +156,47 @@ export async function saveTx(e) {
 
 export async function deleteTx(id) {
   await db.del('tx', id);
-  state.tx = state.tx.filter((e) => e.id !== id);
+  // A balance fix made from this entry's notification goes with it.
+  const fixes = state.tx.filter((e) => e.auto === 'sms' && e.fromId === id);
+  for (const f of fixes) await db.del('tx', f.id);
+  state.tx = state.tx.filter((e) => e.id !== id && !(e.auto === 'sms' && e.fromId === id));
   changed();
+}
+
+let synced = [];
+/** Balance fixes made by the last saves, for the screen to mention once. */
+export function takeSynced() { const s = synced; synced = []; return s; }
+
+/**
+ * 알림 잔액 맞추기: a bank notification says what the account holds right after it.
+ * When the app's balance at that moment differs (a skipped notification, a cash withdrawal, interest),
+ * a 잔액 수정 entry right after this one makes up the difference. It is tied to the entry (fromId),
+ * so saving the entry again updates it and deleting the entry removes it. Card texts state no balance.
+ */
+async function syncSmsBalance(item) {
+  for (const b of smsBalances(item)) {
+    const a = state.assets.find((x) => x.id === b.assetId);
+    // Cards state no balance, and cash never gets a bank notification: an entry filed there was filed by mistake.
+    const g = state.groups.find((x) => x.id === a?.groupId);
+    if (!a || a.status === 'archived' || isCardAsset(a) || /현금/.test(a.name) || /현금/.test(g?.name || '')) continue;
+    const mine = (e) => e.auto === 'sms' && e.fromId === item.id && e.assetId === b.assetId;
+    const old = state.tx.find(mine);
+    const cur = balanceAfter(state.tx.filter((e) => !mine(e)), b.assetId, item);
+    const diff = Math.round(b.balance - cur);
+    if (Math.abs(diff) < 1) {
+      if (old) { await db.del('tx', old.id); state.tx = state.tx.filter((e) => e.id !== old.id); }
+      continue;
+    }
+    const now = Date.now();
+    const fix = {
+      ...(old || {}), id: old?.id || uid(), type: 'adjust', amount: diff, assetId: b.assetId,
+      date: item.date, time: item.time, ts: (item.ts || 0) + 1, createdAt: old?.createdAt || (item.createdAt || now) + 1,
+      updatedAt: now, content: '잔액 수정 (알림)', memo: `알림 잔액 ${b.balance.toLocaleString('ko-KR')}원`, auto: 'sms', fromId: item.id,
+    };
+    await db.put('tx', fix);
+    upsert(state.tx, fix);
+    if (!old || old.amount !== diff) synced.push({ assetId: b.assetId, name: a.name, diff, balance: b.balance });
+  }
 }
 
 export async function saveItem(store, item) {

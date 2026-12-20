@@ -3,6 +3,7 @@ import * as store from '../store.js';
 import { state, derived, isCardGroup } from '../store.js';
 import { won, parseAmount, todayYmd } from '../util.js';
 import { assetTotals, effects, cardBill } from '../calc.js';
+import { netSeries } from '../networth.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { rowHtml } from './common.js';
 import { openEntry } from './entry.js';
@@ -38,6 +39,7 @@ export function render(ui) {
       <div><div class="k">부채</div><div class="v exp">${won(t.liabilities)}</div></div>
       <div><div class="k">합계</div><div class="v">${won(t.net)}</div></div>
     </div>
+    ${netCard()}
     ${body}
     ${hidden || archived ? '<div class="form">' : ''}
     ${hidden ? `<button class="btn ghost" data-act="toggleHidden">${ui.showHidden ? '숨긴 자산 가리기' : `숨긴 자산 ${hidden}개 보기`}</button>` : ''}
@@ -51,6 +53,95 @@ function subLine(a, extra = '') {
 }
 
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+
+/** 123,456,789 -> "1억 2,346만", 23,456,789 -> "2,346만". */
+export function eok(v) {
+  const sign = v < 0 ? '-' : '';
+  const man = Math.round(Math.abs(v) / 10000);
+  const e = Math.floor(man / 10000), r = man % 10000;
+  if (!e) return `${sign}${r.toLocaleString('ko-KR')}만`;
+  return `${sign}${e}억${r ? ` ${r.toLocaleString('ko-KR')}만` : ''}`;
+}
+const signed = (v) => `${v > 0 ? '+' : v < 0 ? '-' : ''}${eok(Math.abs(v))}`;
+
+function series(n = 12) { return netSeries(state.tx, state.assets, todayYmd(), n); }
+
+/** Month-end net worth as a line: values in 만원 at the first, last, highest and lowest points. */
+function netChart(pts) {
+  const W = 360, H = 120, x0 = 18, x1 = 342, top = 22, bottom = 92;
+  const n = pts.length;
+  const step = n > 1 ? (x1 - x0) / (n - 1) : 0;
+  const X = (i) => x0 + i * step;
+  const vals = pts.map((p) => p.net);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const Y = (v) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
+  const d = vals.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const area = `${d}L${X(n - 1).toFixed(1)},${bottom}L${X(0).toFixed(1)},${bottom}Z`;
+  const iMax = vals.indexOf(Math.max(...vals)), iMin = vals.indexOf(Math.min(...vals));
+  const show = new Set([0, n - 1, iMax, iMin]);
+  const labels = vals.map((v, i) => (show.has(i) ? `<text class="tv" x="${X(i).toFixed(1)}" y="${(Y(v) - 6).toFixed(1)}">${eok(v)}</text>` : '')).join('');
+  const dots = vals.map((v, i) => `<circle class="dv" cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === n - 1 ? 3 : 2}"/>`).join('');
+  const xs = pts.map((p, i) => {
+    const m = Number(p.key.slice(5));
+    const t = i === 0 || m === 1 ? `${p.key.slice(2, 4)}.${m}` : `${m}월`;
+    return `<text class="tx" x="${X(i).toFixed(1)}" y="${H - 8}">${t}</text>`;
+  }).join('');
+  return `<svg class="tchart net-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="월말 순자산 추이">
+    <path class="na" d="${area}"/><path class="lv" d="${d}"/>${dots}${labels}${xs}</svg>`;
+}
+
+/** 순자산 추이: the last 12 month-ends, with this month's and the year's change. */
+function netCard() {
+  const pts = series(12);
+  if (!state.tx.length) return '';
+  const last = pts[pts.length - 1], prev = pts[pts.length - 2], first = pts[0];
+  const dm = last.net - prev.net, dy = last.net - first.net;
+  const cls = (v) => (v > 0 ? 'inc' : v < 0 ? 'exp' : 'mut');
+  const sync = state.settings.smsBalance !== false;
+  return `<div class="card net-card" data-act="netDetail">
+    <h3>순자산 추이 <span class="h3-note">월말 기준 · 누르면 자세히</span></h3>
+    ${netChart(pts)}
+    <div class="coach-grid three now-grid">
+      <div><small>지금 순자산</small><b class="num">${eok(last.net)}</b></div>
+      <div><small>지난달 말보다</small><b class="num ${cls(dm)}">${signed(dm)}</b></div>
+      <div><small>${Number(first.key.slice(5))}월 말보다</small><b class="num ${cls(dy)}">${signed(dy)}</b></div></div>
+    <div class="s net-sync">${sync ? '은행 알림에 잔액이 오면 그 계좌 잔액을 알림대로 맞춰요.' : '알림 잔액 맞추기가 꺼져 있어요.'}</div></div>`;
+}
+
+/** The detail sheet: 24 month-ends with changes, the notification balance switch and recent fixes. */
+function netDetail() {
+  sheet('순자산 추이', (body) => {
+    const draw = () => {
+      const pts = series(24);
+      const rows = pts.map((p, i) => ({ ...p, d: i ? p.net - pts[i - 1].net : null })).reverse();
+      const fixes = state.tx.filter((e) => e.auto === 'sms').sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || ''))).slice(0, 8);
+      const on = state.settings.smsBalance !== false;
+      const nameOf = (id) => derived().assetById.get(id)?.name || '알 수 없는 자산';
+      body.innerHTML = `<div class="card">${netChart(pts.slice(-12))}</div>
+        <div class="card"><h3>알림 잔액 맞추기</h3>
+          <label class="li"><div class="l">은행 알림의 잔액으로 계좌 잔액 맞추기<div class="s">알림을 저장할 때 앱 잔액과 다르면 차이만큼 "잔액 수정 (알림)"을 넣어요. 카드 문자의 누적 금액은 잔액이 아니라서 쓰지 않아요.</div></div>
+          <input type="checkbox" data-sync ${on ? 'checked' : ''} style="width:20px;height:20px;margin:0"></label>
+          ${fixes.length ? '<div class="li mut" style="font-size:12px">최근 맞춘 기록 · 누르면 고치거나 지울 수 있어요</div>' : ''}
+          ${fixes.map((e) => `<div class="li" data-fix="${esc(e.id)}"><div class="l">${esc(nameOf(e.assetId))}<div class="s">${md(e.date)} ${esc(e.time || '')} · ${esc(e.memo || '')}</div></div><div class="r num ${e.amount < 0 ? 'exp' : 'inc'}">${e.amount > 0 ? '+' : ''}${won(e.amount)}</div></div>`).join('')
+            || '<div class="li mut" style="font-size:13px">아직 알림으로 맞춘 잔액이 없어요.</div>'}</div>
+        <div class="card"><h3>월말 순자산 <span class="h3-note">지난 24달</span></h3>
+          ${rows.map((r, i) => `<div class="li"><div class="l">${r.key.slice(0, 4)}년 ${Number(r.key.slice(5))}월${i === 0 ? ' <span class="tag good">지금</span>' : ''}<div class="s">자산 ${eok(r.assets)} · 부채 ${eok(r.debts)}</div></div>
+            <div class="r"><div class="num">${eok(r.net)}</div>${r.d == null ? '' : `<div class="s num ${r.d > 0 ? 'inc' : r.d < 0 ? 'exp' : 'mut'}" style="font-size:11px">${signed(r.d)}</div>`}</div></div>`).join('')}</div>
+        <div class="form"><p class="note">자산 탭 합계에 들어가는 자산만 셌어요. 숨긴 자산은 들어가고, 합계에서 뺀 자산과 삭제한 자산은 빠져요.</p></div>`;
+      // A fix opens its entry, where it can be changed or deleted like any 잔액 수정.
+      body.querySelectorAll('[data-fix]').forEach((r) => r.onclick = () => { const e = state.tx.find((x) => x.id === r.dataset.fix); if (e) openEntry(e); });
+      body.querySelector('[data-sync]').onchange = async (ev) => {
+        await store.saveSettings({ smsBalance: ev.target.checked });
+        toast(ev.target.checked ? '알림 잔액 맞추기를 켰어요' : '알림 잔액 맞추기를 껐어요');
+      };
+    };
+    const off = store.onChange(draw);
+    draw();
+    const obs = new MutationObserver(() => { if (!body.isConnected) { off(); obs.disconnect(); } });
+    obs.observe(document.body, { childList: true });
+  }, { full: true });
+}
 
 // Card group: two amount columns, 결제예정금액 (already on a closed bill) and 미결제금액 (everything owed).
 function cardGroupHtml(g, items, counted, balances) {
@@ -217,6 +308,7 @@ export function editAsset(a = null) {
 }
 
 const actions = {
+  netDetail: () => netDetail(),
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },
