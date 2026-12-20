@@ -58,6 +58,7 @@ const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 export function eok(v) {
   const sign = v < 0 ? '-' : '';
   const man = Math.round(Math.abs(v) / 10000);
+  if (!man) return Math.abs(v) < 1 ? '0' : `${sign}${won(Math.abs(v))}원`;
   const e = Math.floor(man / 10000), r = man % 10000;
   if (!e) return `${sign}${r.toLocaleString('ko-KR')}만`;
   return `${sign}${e}억${r ? ` ${r.toLocaleString('ko-KR')}만` : ''}`;
@@ -114,7 +115,9 @@ function netDetail() {
   sheet('순자산 추이', (body) => {
     const draw = () => {
       const pts = series(24);
-      const rows = pts.map((p, i) => ({ ...p, d: i ? p.net - pts[i - 1].net : null })).reverse();
+      // Months before the first entry are left off the list.
+      const from = Math.max(0, pts.findIndex((p) => p.assets || p.debts));
+      const rows = pts.map((p, i) => ({ ...p, d: i ? p.net - pts[i - 1].net : null })).slice(from).reverse();
       const fixes = state.tx.filter((e) => e.auto === 'sms').sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || ''))).slice(0, 8);
       const on = state.settings.smsBalance !== false;
       const nameOf = (id) => derived().assetById.get(id)?.name || '알 수 없는 자산';
@@ -125,7 +128,7 @@ function netDetail() {
           ${fixes.length ? '<div class="li mut" style="font-size:12px">최근 맞춘 기록 · 누르면 고치거나 지울 수 있어요</div>' : ''}
           ${fixes.map((e) => `<div class="li" data-fix="${esc(e.id)}"><div class="l">${esc(nameOf(e.assetId))}<div class="s">${md(e.date)} ${esc(e.time || '')} · ${esc(e.memo || '')}</div></div><div class="r num ${e.amount < 0 ? 'exp' : 'inc'}">${e.amount > 0 ? '+' : ''}${won(e.amount)}</div></div>`).join('')
             || '<div class="li mut" style="font-size:13px">아직 알림으로 맞춘 잔액이 없어요.</div>'}</div>
-        <div class="card"><h3>월말 순자산 <span class="h3-note">지난 24달</span></h3>
+        <div class="card"><h3>월말 순자산 <span class="h3-note">최근 ${rows.length}달</span></h3>
           ${rows.map((r, i) => `<div class="li"><div class="l">${r.key.slice(0, 4)}년 ${Number(r.key.slice(5))}월${i === 0 ? ' <span class="tag good">지금</span>' : ''}<div class="s">자산 ${eok(r.assets)} · 부채 ${eok(r.debts)}</div></div>
             <div class="r"><div class="num">${eok(r.net)}</div>${r.d == null ? '' : `<div class="s num ${r.d > 0 ? 'inc' : r.d < 0 ? 'exp' : 'mut'}" style="font-size:11px">${signed(r.d)}</div>`}</div></div>`).join('')}</div>
         <div class="form"><p class="note">자산 탭 합계에 들어가는 자산만 셌어요. 숨긴 자산은 들어가고, 합계에서 뺀 자산과 삭제한 자산은 빠져요.</p></div>`;
