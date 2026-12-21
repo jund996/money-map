@@ -12,7 +12,7 @@ const mw = (v) => (v >= 10000 ? `${Math.round(v / 10000).toLocaleString('ko-KR')
 const hideSet = () => new Set(state.settings.fixedHide || []);
 
 export function regular() {
-  return findRegular(state.tx, { today: todayYmd(), catName, hide: hideSet() });
+  return findRegular(state.tx, { today: todayYmd(), catName, assetName, hide: hideSet() });
 }
 
 function rowOf(x) {

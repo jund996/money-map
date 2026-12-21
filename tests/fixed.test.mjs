@@ -78,3 +78,23 @@ test('a repeat item that started later joins the months written by hand', () => 
   assert.equal(r.items.length, 1);
   assert.equal(r.items[0].months, 7);
 });
+
+test('loan interest that drifts down over two years stays one payment', () => {
+  // 600,000 falling to about 380,000: more than 30% apart end to end, a little each month.
+  const tx = months('2025-01', 24, 16, (i) => Math.round(600000 * 0.98 ** i), '대출이자');
+  const r = findRegular(tx, { today: '2026-12-21' });
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].last, '2026-12-16');
+  assert.equal(r.items[0].active, true);
+});
+
+test('monthly transfers into a loan account count as a fixed cost', () => {
+  const names = { home: '주택담보대출', bank: '입출금통장', save: '적금통장' };
+  const assetName = (id) => names[id] || '';
+  const tx = [
+    ...months('2026-05', 7, 16, 1200000, '', { type: 'transfer', assetId: 'bank', toAssetId: 'home' }),
+    ...months('2026-05', 7, 1, 500000, '', { type: 'transfer', assetId: 'bank', toAssetId: 'save' }),
+  ];
+  const r = findRegular(tx, { today: '2026-12-21', assetName });
+  assert.deepEqual(r.items.map((x) => [x.name, x.kind, x.amount]), [['주택담보대출 상환', 'fixed', 1200000]]);
+});

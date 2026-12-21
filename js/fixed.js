@@ -27,17 +27,25 @@ export function groupKey(e) {
   return e.recurringId ? 'r:' + e.recurringId : null;
 }
 
-/** Split one description's payments by amount: 9,900 and 49,000 under the same name are two different things. */
-function byAmount(list, tol) {
+/**
+ * Split one description's payments by amount: 9,900 and 49,000 under the same name are two different things.
+ * tol: how far an amount may be from the smallest one in its run.
+ * chain: how far it may be from the next smaller amount instead, so a payment that drifts over the months
+ * (loan interest going down as the loan is paid off) stays one run while clearly different amounts split.
+ */
+function byAmount(list, tol, chain = 0) {
   const sorted = [...list].sort((a, b) => a.amount - b.amount);
   const out = [];
   for (const e of sorted) {
     const c = out[out.length - 1];
-    if (c && e.amount <= c.min * (1 + tol)) c.list.push(e);
-    else out.push({ min: e.amount, list: [e] });
+    if (c && (chain ? e.amount <= c.top * (1 + chain) : e.amount <= c.min * (1 + tol))) { c.list.push(e); c.top = e.amount; }
+    else out.push({ min: e.amount, top: e.amount, list: [e] });
   }
   return out.map((c) => c.list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)));
 }
+
+/** A loan account: money moved into it each month is a repayment, a fixed cost. */
+export const LOAN_WORDS = /대출|담보|전세자금|마이너스|신용대출|론$|loan/i;
 
 /** The first payment of each calendar month, oldest first. */
 function firstPerMonth(list) {
@@ -59,20 +67,32 @@ function plusMonths(date, n) {
 /**
  * Regular payments among expense entries, as of `today` ('YYYY-MM-DD').
  * - Monthly: paid in 3 or more months of the last 13, at most about once a month, a month apart.
- *   A name that says what it is (넷플릭스, 보험료, 관리비) or an app repeat item may change price by up to 30%;
+ *   A name that says what it is (넷플릭스, 보험료, 관리비) or an app repeat item may drift in price, up to 30% a step;
  *   any other name must keep the same amount (within 5%) and come every 20 to 40 days.
  * - Yearly: a subscription or fixed-cost name paid twice or more about a year apart.
+ * - Transfers into a loan account (named 대출, 담보 …) count as a fixed cost, one per account.
  * - A monthly one counts as stopped only after three expected months pass with nothing recorded.
- * Options: catName(id) -> category name (to read 구독 or 보험 from the category), hide: Set of keys to leave out.
+ * Options: catName(id) -> category name (to read 구독 or 보험 from the category), assetName(id) -> asset name
+ * (to find loan accounts), hide: Set of keys to leave out.
  * Returns { items, hidden, monthly, sub, fixed, upcoming }: items newest-paid first with
  * { key, name, categoryId, assetId, kind 'sub'|'fixed', cadence 'month'|'year', amount, monthly, last, next, missed [dates], active,
  *   count, months, change {from, to, date} | null, ids }.
  */
-export function findRegular(tx, { today, catName = () => '', hide = new Set() } = {}) {
+export function findRegular(tx, { today, catName = () => '', assetName = () => '', hide = new Set() } = {}) {
   const from13 = addDays(today, -400), from26 = addDays(today, -800);
   const groups = new Map();
   for (const e of tx) {
-    if (e.type !== 'expense' || !(e.amount > 0) || !e.date || e.date > today || e.date < from26) continue;
+    if (!(e.amount > 0) || !e.date || e.date > today || e.date < from26) continue;
+    // Money moved into a loan account (원리금 상환) is a fixed cost too, grouped by that account.
+    if (e.type === 'transfer') {
+      if (e.toAssetId && LOAN_WORDS.test(assetName(e.toAssetId))) {
+        const lk = 'l:' + e.toAssetId;
+        if (!groups.has(lk)) groups.set(lk, []);
+        groups.get(lk).push(e);
+      }
+      continue;
+    }
+    if (e.type !== 'expense') continue;
     const k = groupKey(e);
     if (k) {
       if (!groups.has(k)) groups.set(k, []);
@@ -90,14 +110,15 @@ export function findRegular(tx, { today, catName = () => '', hide = new Set() } 
   const items = [];
   for (const [k, all] of groups) {
     const latest = all.reduce((a, b) => (b.date > a.date ? b : a));
-    const name = latest.content || latest.shop || '';
-    const label = `${name} ${catName(latest.categoryId)}`;
-    const subWord = SUB_WORDS.test(label) || /구독/.test(catName(latest.categoryId));
-    const fixedWord = FIXED_WORDS.test(label);
+    const loan = k.startsWith('l:');
+    const name = loan ? `${assetName(latest.toAssetId)} 상환` : latest.content || latest.shop || '';
+    const label = `${name} ${latest.memo || ''} ${catName(latest.categoryId)}`;
+    const subWord = !loan && (SUB_WORDS.test(label) || /구독/.test(catName(latest.categoryId)));
+    const fixedWord = loan || FIXED_WORDS.test(label);
     const known = subWord || fixedWord || k.startsWith('r:') || all.some((e) => e.recurringId);
     // A plain name used for many other payments too (점심, 편의점) is everyday spending, not a regular one.
     const groupRecent = all.filter((e) => e.date >= from13).length;
-    byAmount(all, known ? 0.3 : 0.05).forEach((list, ci) => {
+    byAmount(all, 0.05, known ? 0.3 : 0).forEach((list, ci) => {
       const recent = list.filter((e) => e.date >= from13);
       let cadence = null;
       const months = firstPerMonth(recent);
@@ -129,7 +150,7 @@ export function findRegular(tx, { today, catName = () => '', hide = new Set() } 
       const active = cadence === 'month' ? missed.length <= 2 : missed.length === 0 && gap(last.date, today) <= 400;
       const monthly = cadence === 'month' ? median(use.slice(-3).map((e) => e.amount)) : amount / 12;
       items.push({
-        key: `${k}#${ci}`, group: k, name, categoryId: last.categoryId || null, assetId: last.assetId || null,
+        key: `${k}#${ci}`, group: k, name, categoryId: last.categoryId || null, assetId: last.assetId || null, loan,
         kind: subWord && !fixedWord ? 'sub' : fixedWord ? 'fixed' : amount <= 30000 ? 'sub' : 'fixed',
         cadence, amount, monthly: Math.round(monthly), last: last.date, next, missed, active,
         count: list.length, months: cadence === 'month' ? months.length : list.length, change,
