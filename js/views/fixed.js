@@ -18,7 +18,8 @@ export function regular() {
 function rowOf(x) {
   const when = x.cadence === 'month' ? `매달 ${Number(x.last.slice(8))}일쯤` : `매년 ${md(x.last)}쯤`;
   const sub = [when, assetName(x.assetId), x.active ? `다음 ${md(x.next)}` : `마지막 ${md(x.last)}`].filter(Boolean).join(' · ');
-  const tag = x.change ? `<span class="tag ${x.change.to > x.change.from ? 'warn' : 'good'}">${x.change.to > x.change.from ? '올랐어요' : '내렸어요'} ${won(x.change.from)}→${won(x.change.to)}</span>` : '';
+  const gapTag = x.missed.length ? `<span class="tag warn">${x.missed.slice(0, 2).map(md).join('·')}${x.missed.length > 2 ? ' 등' : ''} 기록 없음</span>` : '';
+  const tag = gapTag + (x.change ? `<span class="tag ${x.change.to > x.change.from ? 'warn' : 'good'}">${x.change.to > x.change.from ? '올랐어요' : '내렸어요'} ${won(x.change.from)}→${won(x.change.to)}</span>` : '');
   return `<div class="li" data-act="fixedItem" data-k="${esc(x.key)}"><div class="l">${esc(x.name)} ${tag}<div class="s">${esc(sub)}</div></div>
     <div class="r"><div class="num">${won(x.amount)}</div>${x.cadence === 'year' ? `<div class="s num" style="font-size:11px">월 ${won(x.monthly)}</div>` : ''}</div></div>`;
 }
@@ -67,7 +68,8 @@ export function fixedItem(key) {
     body.innerHTML = `<div class="sumstrip num" style="grid-template-columns:1fr 1fr">
         <div><div class="k">${x.cadence === 'month' ? '매달' : '매년'}</div><div class="v">${won(x.amount)}</div></div>
         <div><div class="k">1년이면</div><div class="v">${won(x.monthly * 12)}</div></div></div>
-      <div class="form"><p class="note">${esc(catName(x.categoryId))} · ${esc(assetName(x.assetId))} · ${x.months}번 나갔어요${x.active ? ` · 다음은 ${md(x.next)}쯤` : ' · 최근에는 안 나갔어요'}</p></div>
+      <div class="form"><p class="note">${esc(catName(x.categoryId))} · ${esc(assetName(x.assetId))} · ${x.months}번 기록됐어요${x.active ? ` · 다음은 ${md(x.next)}쯤` : ' · 최근에는 기록이 없어요'}</p>
+      ${x.missed.length ? `<p class="note warn">${x.missed.map(md).join(', ')}에 나갔어야 하는데 앱에 기록이 없어요. 그날 알림이 앱으로 안 들어왔거나 다른 이름으로 저장됐을 수 있어요.</p>` : ''}</div>
       <div class="card">${list.map(rowHtml).join('')}</div>
       <div class="form"><button class="btn ghost" data-hide>${hidden ? '고정지출에 다시 넣기' : '고정지출이 아니에요 (목록에서 빼기)'}</button></div>`;
     body.querySelectorAll('[data-act="edit"]').forEach((row) => row.onclick = () => { const e = state.tx.find((t) => t.id === row.dataset.id); if (e) openEntry(e); });

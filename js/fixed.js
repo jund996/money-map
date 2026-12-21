@@ -17,11 +17,14 @@ const median = (xs) => {
 };
 const spread = (xs) => { const m = median(xs); return m > 0 ? (Math.max(...xs) - Math.min(...xs)) / m : 0; };
 
-/** Which payments belong together: an app repeat item, or the same description. */
+/**
+ * Which payments belong together: the same description, or for an entry with none, its app repeat item.
+ * (A repeat item that started later still joins the months written by hand before it.)
+ */
 export function groupKey(e) {
-  if (e.recurringId) return 'r:' + e.recurringId;
   const t = normText(e.content || e.shop || '');
-  return t.length >= 2 ? 't:' + t : null;
+  if (t.length >= 2) return 't:' + t;
+  return e.recurringId ? 'r:' + e.recurringId : null;
 }
 
 /** Split one description's payments by amount: 9,900 and 49,000 under the same name are two different things. */
@@ -59,9 +62,10 @@ function plusMonths(date, n) {
  *   A name that says what it is (넷플릭스, 보험료, 관리비) or an app repeat item may change price by up to 30%;
  *   any other name must keep the same amount (within 5%) and come every 20 to 40 days.
  * - Yearly: a subscription or fixed-cost name paid twice or more about a year apart.
+ * - A monthly one counts as stopped only after three expected months pass with nothing recorded.
  * Options: catName(id) -> category name (to read 구독 or 보험 from the category), hide: Set of keys to leave out.
  * Returns { items, hidden, monthly, sub, fixed, upcoming }: items newest-paid first with
- * { key, name, categoryId, assetId, kind 'sub'|'fixed', cadence 'month'|'year', amount, monthly, last, next, active,
+ * { key, name, categoryId, assetId, kind 'sub'|'fixed', cadence 'month'|'year', amount, monthly, last, next, missed [dates], active,
  *   count, months, change {from, to, date} | null, ids }.
  */
 export function findRegular(tx, { today, catName = () => '', hide = new Set() } = {}) {
@@ -70,9 +74,18 @@ export function findRegular(tx, { today, catName = () => '', hide = new Set() } 
   for (const e of tx) {
     if (e.type !== 'expense' || !(e.amount > 0) || !e.date || e.date > today || e.date < from26) continue;
     const k = groupKey(e);
-    if (!k) continue;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(e);
+    if (k) {
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(e);
+    }
+    // A category that names a fixed cost or subscription (대출이자, 보험, 통신비) also groups its payments,
+    // so one payment saved under another description (a bank's name from a notification) doesn't break the run.
+    const cn = catName(e.categoryId);
+    if (e.categoryId && (FIXED_WORDS.test(cn) || SUB_WORDS.test(cn) || /구독/.test(cn))) {
+      const ck = 'c:' + e.categoryId;
+      if (!groups.has(ck)) groups.set(ck, []);
+      groups.get(ck).push(e);
+    }
   }
   const items = [];
   for (const [k, all] of groups) {
@@ -81,7 +94,7 @@ export function findRegular(tx, { today, catName = () => '', hide = new Set() } 
     const label = `${name} ${catName(latest.categoryId)}`;
     const subWord = SUB_WORDS.test(label) || /구독/.test(catName(latest.categoryId));
     const fixedWord = FIXED_WORDS.test(label);
-    const known = subWord || fixedWord || k.startsWith('r:');
+    const known = subWord || fixedWord || k.startsWith('r:') || all.some((e) => e.recurringId);
     // A plain name used for many other payments too (점심, 편의점) is everyday spending, not a regular one.
     const groupRecent = all.filter((e) => e.date >= from13).length;
     byAmount(all, known ? 0.3 : 0.05).forEach((list, ci) => {
@@ -107,26 +120,45 @@ export function findRegular(tx, { today, catName = () => '', hide = new Set() } 
         if (use[i].date < addDays(today, -183)) break;
         if (Math.abs(use[i].amount - use[i - 1].amount) > use[i - 1].amount * 0.01) { change = { from: use[i - 1].amount, to: use[i].amount, date: use[i].date }; break; }
       }
-      const next = cadence === 'month' ? plusMonths(last.date, 1) : plusMonths(last.date, 12);
-      const active = gap(last.date, today) <= (cadence === 'month' ? 48 : 400);
+      // Expected dates since the last payment that have passed with nothing recorded (3 days' grace for weekends).
+      // A month or two missing is more likely payments the app didn't catch than a cancelled one.
+      const step = cadence === 'month' ? 1 : 12;
+      const missed = [];
+      let next = plusMonths(last.date, step);
+      for (let i = 2; next <= addDays(today, -4) && missed.length < 24; i++) { missed.push(next); next = plusMonths(last.date, step * i); }
+      const active = cadence === 'month' ? missed.length <= 2 : missed.length === 0 && gap(last.date, today) <= 400;
       const monthly = cadence === 'month' ? median(use.slice(-3).map((e) => e.amount)) : amount / 12;
       items.push({
         key: `${k}#${ci}`, group: k, name, categoryId: last.categoryId || null, assetId: last.assetId || null,
         kind: subWord && !fixedWord ? 'sub' : fixedWord ? 'fixed' : amount <= 30000 ? 'sub' : 'fixed',
-        cadence, amount, monthly: Math.round(monthly), last: last.date, next, active,
+        cadence, amount, monthly: Math.round(monthly), last: last.date, next, missed, active,
         count: list.length, months: cadence === 'month' ? months.length : list.length, change,
         ids: list.map((e) => e.id),
       });
     });
   }
+  // The same payments can be found twice: under their description and under their category.
+  // Keep the finding that covers more of them, and drop one mostly made of payments already kept.
+  items.sort((a, b) => b.ids.length - a.ids.length || (a.group.startsWith('c:') ? 1 : -1));
+  const used = new Set();
+  const kept = [];
+  for (const x of items) {
+    const dup = x.ids.filter((id) => used.has(id)).length;
+    if (dup * 2 > x.ids.length) continue;
+    x.ids.forEach((id) => used.add(id));
+    kept.push(x);
+  }
+  items.length = 0;
+  items.push(...kept);
   items.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.monthly - a.monthly));
   const shown = items.filter((x) => !hide.has(x.group));
   const hidden = items.filter((x) => hide.has(x.group));
   const on = shown.filter((x) => x.active);
   const sum = (xs) => xs.reduce((t, x) => t + x.monthly, 0);
-  // Due in today's calendar month and not paid yet this month (late == its day has passed).
+  // Due in today's calendar month and not recorded yet this month (late == its day has passed).
   const ym = today.slice(0, 7);
-  const upcoming = on.filter((x) => x.next.slice(0, 7) === ym && x.last.slice(0, 7) !== ym)
-    .map((x) => ({ ...x, late: x.next <= today })).sort((a, b) => (a.next < b.next ? -1 : 1));
+  const dueNow = (x) => (x.missed.find((d) => d.slice(0, 7) === ym) || (x.next.slice(0, 7) === ym ? x.next : null));
+  const upcoming = on.filter((x) => x.last.slice(0, 7) !== ym && dueNow(x))
+    .map((x) => ({ ...x, next: dueNow(x), late: dueNow(x) < today })).sort((a, b) => (a.next < b.next ? -1 : 1));
   return { items: shown, hidden, monthly: sum(on), sub: sum(on.filter((x) => x.kind === 'sub')), fixed: sum(on.filter((x) => x.kind === 'fixed')), upcoming };
 }

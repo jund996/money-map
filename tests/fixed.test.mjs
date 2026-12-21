@@ -51,3 +51,30 @@ test('yearly payments and hiding', () => {
   assert.equal(h.items.length, 0);
   assert.equal(h.hidden.length, 1);
 });
+
+test('a loan payment saved under another name joins its category, and a missed month is shown, not called stopped', () => {
+  const cats = { loan: '대출이자', food: '식비' };
+  const catName = (id) => cats[id] || '';
+  const tx = [
+    ...months('2026-01', 10, 16, (i) => 410000 - i * 1000, '대출이자', { categoryId: 'loan' }), // Jan..Oct
+    ex('2026-11-16', 400500, 'KB국민은행', { categoryId: 'loan' }), // from a notification, the bank's name
+  ];
+  const r = findRegular(tx, { today: '2026-12-21', catName });
+  assert.equal(r.items.length, 1);
+  const x = r.items[0];
+  assert.equal(x.active, true);
+  assert.equal(x.last, '2026-11-16');
+  assert.deepEqual(x.missed, ['2026-12-16']);
+  assert.deepEqual(r.upcoming.map((u) => [u.next, u.late]), [['2026-12-16', true]]);
+  // Two months with nothing recorded still reads as missing payments, not a stopped loan.
+  const r2 = findRegular(tx.slice(0, 10), { today: '2026-12-21', catName });
+  assert.equal(r2.items[0].active, true);
+  assert.deepEqual(r2.items[0].missed, ['2026-11-16', '2026-12-16']);
+});
+
+test('a repeat item that started later joins the months written by hand', () => {
+  const tx = [...months('2026-06', 4, 5, 55000, '통신비'), ...months('2026-10', 3, 5, 55000, '통신비', { recurringId: 'r1' })];
+  const r = findRegular(tx, { today: '2026-12-21' });
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].months, 7);
+});
