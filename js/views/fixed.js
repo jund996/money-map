@@ -19,7 +19,7 @@ function rowOf(x) {
   const when = x.cadence === 'month' ? `매달 ${Number(x.last.slice(8))}일쯤` : `매년 ${md(x.last)}쯤`;
   const sub = [when, assetName(x.assetId), x.active ? `다음 ${md(x.next)}` : `마지막 ${md(x.last)}`].filter(Boolean).join(' · ');
   const gapTag = x.missed.length ? `<span class="tag warn">${x.missed.slice(0, 2).map(md).join('·')}${x.missed.length > 2 ? ' 등' : ''} 기록 없음</span>` : '';
-  const tag = gapTag + (x.change ? `<span class="tag ${x.change.to > x.change.from ? 'warn' : 'good'}">${x.change.to > x.change.from ? '올랐어요' : '내렸어요'} ${won(x.change.from)}→${won(x.change.to)}</span>` : '');
+  const tag = gapTag + (x.fresh ? '<span class="tag good">새로 시작</span>' : '') + (x.change ? `<span class="tag ${x.change.to > x.change.from ? 'warn' : 'good'}">${x.change.to > x.change.from ? '올랐어요' : '내렸어요'} ${won(x.change.from)}→${won(x.change.to)}</span>` : '');
   return `<div class="li" data-act="fixedItem" data-k="${esc(x.key)}"><div class="l">${esc(x.name)} ${tag}<div class="s">${esc(sub)}</div></div>
     <div class="r"><div class="num">${won(x.amount)}</div>${x.cadence === 'year' ? `<div class="s num" style="font-size:11px">월 ${won(x.monthly)}</div>` : ''}</div></div>`;
 }

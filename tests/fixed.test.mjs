@@ -98,3 +98,13 @@ test('monthly transfers into a loan account count as a fixed cost', () => {
   const r = findRegular(tx, { today: '2026-12-21', assetName });
   assert.deepEqual(r.items.map((x) => [x.name, x.kind, x.amount]), [['주택담보대출 상환', 'fixed', 1200000]]);
 });
+
+test('a car installment paid once last month counts as a new fixed cost', () => {
+  const tx = [ex('2026-11-23', 650000, '차량할부'), ex('2026-08-02', 300000, '자동차 수리'), ex('2026-12-03', 120000, '휴대폰 할부', { date: '2025-03-03' })];
+  const r = findRegular(tx, { today: '2026-12-21' });
+  assert.deepEqual(r.items.map((x) => [x.name, x.fresh, x.next, x.active]), [['차량할부', true, '2026-12-23', true]]);
+  assert.deepEqual(r.upcoming.map((x) => x.name), ['차량할부']);
+  assert.equal(r.monthly, 650000);
+  // A one-off shop payment is not taken for a new fixed cost.
+  assert.equal(findRegular([ex('2026-12-01', 50000, '마트')], { today: '2026-12-21' }).items.length, 0);
+});

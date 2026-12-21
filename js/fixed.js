@@ -44,6 +44,12 @@ function byAmount(list, tol, chain = 0) {
   return out.map((c) => c.list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)));
 }
 
+/**
+ * Payments that start a run of monthly ones: an installment, a lease, a loan or a rental.
+ * A single recent one is enough to count it as a new fixed cost (차량할부 from November on).
+ */
+export const START_WORDS = /할부|캐피탈|커머셜|파이낸셜|리스|오토론|대출|상환|렌탈/i;
+
 /** A loan account: money moved into it each month is a repayment, a fixed cost. */
 export const LOAN_WORDS = /대출|담보|전세자금|마이너스|신용대출|론$|loan/i;
 
@@ -71,6 +77,7 @@ function plusMonths(date, n) {
  *   any other name must keep the same amount (within 5%) and come every 20 to 40 days.
  * - Yearly: a subscription or fixed-cost name paid twice or more about a year apart.
  * - Transfers into a loan account (named 대출, 담보 …) count as a fixed cost, one per account.
+ * - An installment, lease or loan payment (START_WORDS) counts from its first payment in the last 45 days.
  * - A monthly one counts as stopped only after three expected months pass with nothing recorded.
  * Options: catName(id) -> category name (to read 구독 or 보험 from the category), assetName(id) -> asset name
  * (to find loan accounts), hide: Set of keys to leave out.
@@ -131,8 +138,14 @@ export function findRegular(tx, { today, catName = () => '', assetName = () => '
         const gaps = list.slice(1).map((e, i) => gap(list[i].date, e.date));
         if (gaps.every((g) => g >= 340 && g <= 390) && spread(list.map((e) => e.amount)) <= 0.15) cadence = 'year';
       }
+      // Just started: one or two recent payments of an installment or loan, a month apart.
+      let fresh = false;
+      if (!cadence && (loan || START_WORDS.test(label)) && list.length <= 2 && list[list.length - 1].date >= addDays(today, -45)) {
+        const g = list.length === 2 ? gap(list[0].date, list[1].date) : 30;
+        if (g >= 25 && g <= 35 && spread(list.map((e) => e.amount)) <= 0.3) { cadence = 'month'; fresh = true; }
+      }
       if (!cadence) return;
-      const use = cadence === 'month' ? months : list;
+      const use = cadence === 'month' ? (fresh ? list : months) : list;
       const last = use[use.length - 1];
       const amount = last.amount;
       // The latest price change in the last half year, if any.
@@ -153,7 +166,7 @@ export function findRegular(tx, { today, catName = () => '', assetName = () => '
         key: `${k}#${ci}`, group: k, name, categoryId: last.categoryId || null, assetId: last.assetId || null, loan,
         kind: subWord && !fixedWord ? 'sub' : fixedWord ? 'fixed' : amount <= 30000 ? 'sub' : 'fixed',
         cadence, amount, monthly: Math.round(monthly), last: last.date, next, missed, active,
-        count: list.length, months: cadence === 'month' ? months.length : list.length, change,
+        count: list.length, months: cadence === 'month' ? use.length : list.length, change, fresh,
         ids: list.map((e) => e.id),
       });
     });
