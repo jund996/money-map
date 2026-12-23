@@ -3,7 +3,7 @@ import { effects, countsInTotal } from './calc.js';
 import { isIncoming } from './parse.js';
 
 /**
- * The account balance a bank notification states: "잔액 20,991원", "잔액: 1,000,000원", "잔액 20,991".
+ * The account balance a bank notification states: "잔액 50,000원", "잔액: 1,000,000원", "잔액 50,000".
  * Card texts carry 누적 (this month's card use) instead, which is not a balance, so they give null.
  */
 export function smsBalance(text) {

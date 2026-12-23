@@ -223,6 +223,30 @@ function transferName(body) {
   return '';
 }
 
+// Messages that mention money but record no payment or transfer: ads, notices of something still to come,
+// statements and tax summaries ("연금 납입내역을 안내드립니다 … 연말정산에 참고"), terms changes.
+const AD = /\(광고\)|\[광고\]|무료\s*수신\s*거부|수신거부/;
+const PLANNED = /(할|될|하실)\s*예정|예정(이에요|입니다|이에요|금액|일)|(납부|출금|결제|이체|자동이체)\s*예정/;
+const INFO = /안내\s*(드립|드려|해\s*드립)|참고(해|하시)|연말정산|세액\s*공제|납입\s*내역|상품\s*설명서|약관|개정|이용\s*내역\s*안내|명세서|쿠폰|이벤트|자동이체\s*(신규\s*)?등록/;
+// A line that plainly records money moving: "12,000원 일시불", "입금 10,000원", "12,000원 출금", "[입금] 급여 3,000,000원".
+const DONE = /(승인|일시불|할부|입금|출금|이체|송금|결제|보냈|받았|사용|인출|취소)[^\n]{0,24}\d[\d,]*\s*원|\d[\d,]*\s*원[^\n]{0,8}(승인|일시불|할부|입금|출금|이체|송금|결제|보냈|받았|사용|인출|취소)/;
+
+/**
+ * A message that is not a payment or transfer: an ad, a notice of a payment still to come, or an
+ * information message (statements, tax summaries, terms changes) with no line that records money moving.
+ */
+export function isNotice(text) {
+  const t = String(text || '');
+  if (AD.test(t)) return true;
+  if (PLANNED.test(t) && !/승인/.test(t)) return true;
+  if (INFO.test(t)) {
+    // "납입금액" holds the word 입금, so a recorded-money line only counts when it isn't part of 납입.
+    const lines = t.replace(/납입금액|납입액/g, '납입').split('\n');
+    return !lines.some((l) => DONE.test(l));
+  }
+  return false;
+}
+
 /**
  * One card/bank message -> draft entry.
  * ctx: { assets, smsMap (from learnSms), learned (from learnCategories), now: Date }
@@ -231,6 +255,7 @@ export function parseSms(text, ctx = {}) {
   const raw = String(text || '').trim();
   if (!raw) return null;
   const body = raw.replace(/\[Web발신\]/g, '').trim();
+  if (isNotice(body)) return null;
   const lines = body.split(/\n+/).map((l) => l.trim()).filter(Boolean);
 
   // First amount in won that is not a running total, balance or limit.

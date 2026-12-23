@@ -340,11 +340,25 @@ async function learnSelfNames(saved) {
 
 function smsKey(t) { return String(t).replace(/\[Web발신\]/g, '').replace(/\s+/g, ''); }
 
+// Notifications deleted from the 새로 온 알림 screen, so they don't come back even when the sheet is
+// closed before the last one (the inbox marks them read only at the end). Kept on this phone only.
+const DISMISSED = 'moneyDismissed';
+function dismissedKeys() {
+  try { return new Set(JSON.parse(localStorage.getItem(DISMISSED) || '[]')); } catch { return new Set(); }
+}
+function dismiss(d) {
+  try {
+    const list = [...dismissedKeys(), ...[d.sms, d.sms2].filter(Boolean).map(smsKey)];
+    localStorage.setItem(DISMISSED, JSON.stringify([...new Set(list)].slice(-500)));
+  } catch { /* storage full or off: the inbox still drops it at the end */ }
+}
+
 /** Reads messages and notifications into drafts. Ones already written (or the same amount within 10 minutes) start unticked. */
 function buildDrafts(text) {
   const c = smsContext();
   const all = readMessages(text, c.now).map((m) => parseSms(m.text, { ...c, at: m.at })).filter(Boolean);
   const batch = new Set();
+  const gone = dismissedKeys();
   const kept = [];
   const near = (d) => {
     const day = new Set([addDays(d.date, -1), d.date, addDays(d.date, 1)]);
@@ -354,7 +368,7 @@ function buildDrafts(text) {
     const k = smsKey(d.sms);
     // The same notification can show up in two captures,
     // and the same payment can come as a text message and as an app notification.
-    const same = c.seen.has(k) || batch.has(k);
+    const same = c.seen.has(k) || batch.has(k) || gone.has(k);
     const like = !same && near(d);
     const dup = same || !!like;
     batch.add(k);
@@ -475,7 +489,7 @@ export function openSms(ui, start = null, opts = {}) {
     const finish = () => {
       close();
       opts.onSaved?.();
-      toast(savedN ? `${savedN}건 저장했어요` : '저장하지 않았어요');
+      toast(savedN ? `${savedN}건 저장했어요` : '알림을 삭제했어요');
     };
     const next = () => {
       pos += 1;
@@ -490,7 +504,7 @@ export function openSms(ui, start = null, opts = {}) {
       const isTransfer = d.type === 'transfer';
       const pickBtn = (field, label, id, name) => `<div class="field"><label>${label}</label><button class="pick ${id ? '' : 'empty'}" data-pick="${field}">${esc(id ? name : (field === 'categoryId' ? '분류 고르기' : '자산 고르기'))}</button></div>`;
       const fx = d.foreign ? (d.foreign.rate ? `${d.foreign.cur} ${d.foreign.amt}를 1${d.foreign.cur === 'USD' ? '달러' : ' ' + d.foreign.cur}에 ${d.foreign.rate.toLocaleString('ko-KR')}원으로 바꿨어요. 카드사가 청구하는 원화와 조금 다를 수 있어요.` : `${d.foreign.cur} ${d.foreign.amt} 결제예요. 환율을 가져오지 못해서 원화 금액을 넣어 주세요.`) : '';
-      const note0 = d.like ? '같은 금액이 10분 안에 이미 있어요. 문자와 알림으로 두 번 온 것 같으면 건너뛰세요.'
+      const note0 = d.like ? '같은 금액이 10분 안에 이미 있어요. 문자와 알림으로 두 번 온 것 같으면 삭제를 누르세요.'
         : d.auto ? d.auto
         : pos === 0 ? `${start?.drafts ? '앱이 닫혀 있는 동안 온 알림이에요. ' : ''}알림 내용으로 종류와 자산을 골라 두었어요.${skippedDups ? ` 이미 적은 문자 ${skippedDups}건은 뺐어요.` : ''}` : '';
       const note = [note0, fx].filter(Boolean).join(' ');
@@ -509,7 +523,7 @@ export function openSms(ui, start = null, opts = {}) {
         </div>
         <div class="fields"><div class="field memo"><textarea data-f="memo" rows="1" placeholder="메모">${esc(d.memo || '')}</textarea></div></div>
         <button class="btn save ${d.type}" data-save>${last ? '저장' : '저장하고 다음'}</button>
-        <button class="btn ghost" data-skip>${last ? '건너뛰고 닫기' : '건너뛰기'}</button>
+        <button class="btn ghost" data-skip>삭제</button>
         ${d.sms ? `<p class="note">받은 알림: ${esc(d.sms.replace(/\s+/g, ' ').slice(0, 140))}</p>` : ''}
         ${start?.drafts || pos ? '' : '<button class="btn ghost" data-back>다시 붙여넣기</button>'}
       </div>`;
@@ -526,7 +540,7 @@ export function openSms(ui, start = null, opts = {}) {
         if (field === 'categoryId') pickCategory(d.type, d.categoryId, choose, refresh);
         else pickAsset(d[field], choose, refresh);
       });
-      body.querySelector('[data-skip]').onclick = next;
+      body.querySelector('[data-skip]').onclick = () => { dismiss(d); next(); };
       body.querySelector('[data-back]')?.addEventListener('click', () => { steps = []; counter(); drawInput(); });
       body.querySelector('[data-save]').onclick = async () => {
         read(d);
