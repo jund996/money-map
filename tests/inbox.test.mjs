@@ -23,3 +23,11 @@ test('repository owner comes from the pages address', () => {
   assert.equal(defaultRepo('jund996.github.io'), 'jund996/money-inbox');
   assert.equal(defaultRepo('localhost'), '');
 });
+
+test('stock trade notifications and picks stay out of the ledger inbox', async () => {
+  const { isTradeIssue } = await import('../js/inbox.js');
+  assert.equal(isTradeIssue({ title: '가계부알림', body: '[샘플증권] 전량체결\n종목명 : 샘플 ETF(000001)\n매매구분 : 매수\n체결수량 : 3주\n체결금액: 30,000원' }), true);
+  assert.equal(isTradeIssue({ title: '가계부투자선택', body: '{}' }), true);
+  assert.equal(isTradeIssue({ title: '가계부알림', body: '샘플카드 승인 12,000원 일시불' }), false);
+  assert.equal(isTradeIssue({ title: 'x', labels: [{ name: 'money-done' }] }), true);
+});

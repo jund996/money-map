@@ -171,6 +171,8 @@ async function checkInvest() {
     if (ui.tab === 'assets' && !document.querySelector('.sheet-bg')) render();
   } catch { /* offline or no access: keep the copy on this phone */ }
 }
+// After a pick on the 자산 tab the inbox job takes about a minute; look again then.
+window.addEventListener('money-invest-refresh', () => setTimeout(() => { investAt0 = 0; checkInvest(); }, 70000));
 window.addEventListener('online', () => checkInbox());
 window.addEventListener('focus', () => checkInbox());
 window.addEventListener('pageshow', () => checkInbox());

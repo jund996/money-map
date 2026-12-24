@@ -48,11 +48,21 @@ export function issueText(issue) {
   return `${mark}\n${parts.join('\n')}\n---`;
 }
 
+// Stock trade notifications (체결) and picks made on the 자산 tab are read by the inbox's own job,
+// which updates the investment holdings. They are not money spent, so the ledger leaves them alone and open.
+export const PICK_TITLE = '가계부투자선택';
+export function isTradeIssue(i) {
+  if ((i.labels || []).some((l) => /^money-/.test(l.name || l))) return true;
+  if (i.title === PICK_TITLE) return true;
+  const t = `${i.title || ''}\n${i.body || ''}`;
+  return /체결/.test(t) && /(매수|매도)/.test(t) && /(체결수량|체결금액|\d\s*주)/.test(t);
+}
+
 /** Open notifications, oldest first. */
 export async function fetchInbox(conf) {
   const res = await api(conf, '/issues?state=open&per_page=100&sort=created&direction=asc');
   if (!res.ok) throw new InboxError(res.status);
-  const list = (await res.json()).filter((i) => !i.pull_request);
+  const list = (await res.json()).filter((i) => !i.pull_request && !isTradeIssue(i));
   return list.map((i) => ({ number: i.number, text: issueText(i), at: Date.parse(i.created_at) || 0 }));
 }
 
@@ -76,4 +86,10 @@ export async function testInbox(conf) {
   } catch {
     return '인터넷에 연결되지 않았어요.';
   }
+}
+
+/** Tells the inbox's job which account a 체결 belongs to (asked once per account). */
+export async function sendPick(conf, id, acc) {
+  const res = await api(conf, '/issues', { method: 'POST', body: JSON.stringify({ title: PICK_TITLE, body: JSON.stringify({ id, acc }) }) });
+  return res.ok;
 }

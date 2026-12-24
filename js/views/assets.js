@@ -6,6 +6,7 @@ import { assetTotals, effects, cardBill } from '../calc.js';
 import { netSeries } from '../networth.js';
 import { investSummary, countedIds, profitOf, OWNER } from '../invest.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
+import { inboxConf, sendPick } from '../inbox.js';
 import { rowHtml } from './common.js';
 import { openEntry } from './entry.js';
 
@@ -168,6 +169,39 @@ const chg = (v) => (v == null ? '' : `<div class="s num ${v > 0 ? 'inc' : v < 0 
 /** 투자: one block per owner (본인, 딸), each account with today's value and the change since the last priced day. */
 function investCard(inv) {
   if (!inv || !inv.accounts.length) return '';
+  return pendingCard() + investBlocks(inv);
+}
+
+/** 체결 알림 whose account the inbox job couldn't tell: one tap each, and that account is known from then on. */
+function pendingCard() {
+  const list = (state.invest?.pending || []).filter((p) => !picked.has(p.id));
+  if (!list.length) return '';
+  return `<div class="card asset-group" data-act="pendingTrades"><div class="li"><div class="l">체결 ${list.length}건이 어느 계좌인지 골라 주세요<div class="s">계좌마다 한 번만 고르면 다음부터는 저절로 들어가요.</div></div><div class="r">›</div></div></div>`;
+}
+const picked = new Set();
+
+function pendingSheet() {
+  const inv = investSummary(state.invest);
+  const list = (state.invest?.pending || []).filter((p) => !picked.has(p.id));
+  if (!list.length) return;
+  sheet('체결 계좌 고르기', (body, close) => {
+    body.innerHTML = `<div class="card">${list.map((p) => `<div class="li"><div class="l">${esc(p.name || p.code)}<div class="s">${esc(md(p.day))} · ${p.side === 'sell' ? '매도' : '매수'} ${Number(p.qty).toLocaleString('ko-KR')}주 · ${won(p.amount)}${p.usd ? '달러' : '원'}</div>
+      <div class="chips" style="margin-top:6px">${(p.candidates || []).map((id) => { const a = inv.accounts.find((x) => x.id === id); return a ? `<button class="chip" data-pid="${esc(p.id)}" data-acc="${esc(id)}">${esc(a.name)}</button>` : ''; }).join('')}</div></div></div>`).join('')}</div>
+      <div class="form"><p class="note">미래에셋 체결 알림에 계좌 이름이 없어서, 같은 종목을 가진 계좌가 여럿이면 처음 한 번만 물어봐요.</p></div>`;
+    body.querySelectorAll('button[data-pid]').forEach((b) => b.addEventListener('click', async () => {
+      const conf = inboxConf();
+      if (!conf) { toast('알림 받는 곳 설정이 필요해요'); return; }
+      b.disabled = true;
+      if (!(await sendPick(conf, b.dataset.pid, b.dataset.acc).catch(() => false))) { b.disabled = false; toast('보내지 못했어요. 인터넷 연결을 봐 주세요'); return; }
+      picked.add(b.dataset.pid);
+      window.dispatchEvent(new Event('money-invest-refresh'));
+      toast('1분쯤 뒤에 보유 수량에 들어가요');
+      close();
+    }));
+  });
+}
+
+function investBlocks(inv) {
   const when = inv.asOf ? `${md(inv.asOf)} 기준` : '';
   const owners = Object.keys(OWNER).filter((o) => inv.accounts.some((a) => a.owner === o));
   return owners.map((o) => {
@@ -373,6 +407,7 @@ export function editAsset(a = null) {
 const actions = {
   netDetail: () => netDetail(),
   invest: (t) => investSheet(t.dataset.id),
+  pendingTrades: () => pendingSheet(),
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },

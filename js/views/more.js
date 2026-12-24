@@ -10,7 +10,7 @@ import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
 import { inboxConf, setInbox, defaultRepo, testInbox } from '../inbox.js';
 
-export const APP_VERSION = '0.14.3';
+export const APP_VERSION = '0.14.4';
 
 export function render(ui) {
   const s = state.settings;
