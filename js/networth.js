@@ -1,7 +1,7 @@
 // 순자산: balances read from bank notifications, and net worth at each month's end. Pure functions, no DOM.
 import { effects, countsInTotal } from './calc.js';
 import { isIncoming } from './parse.js';
-import { investAt } from './invest.js';
+import { investAt, countedIds } from './invest.js';
 
 /**
  * The account balance a bank notification states: "잔액 50,000원", "잔액: 1,000,000원", "잔액 50,000".
@@ -59,10 +59,11 @@ const lastDay = (y, m) => new Date(y, m, 0).getDate();
  * The same assets as the 자산 tab's total: deleted ones and ones left out of totals are skipped,
  * so the last point matches the total shown there.
  * invest: the investment data (invest.js). Its value on each month's last recorded day is added to assets,
- * from the first day it was recorded; earlier months are left as they were.
+ * from the first day it was recorded; earlier months are left as they were. The daughter's accounts count only with withDaughter.
  * Returns [{ key: 'YYYY-MM', end: 'YYYY-MM-DD', net, assets, debts, invest }], oldest first.
  */
-export function netSeries(tx, assetList, today, n = 12, invest = null) {
+export function netSeries(tx, assetList, today, n = 12, invest = null, withDaughter = false) {
+  const invIds = countedIds(invest, withDaughter);
   const counted = new Set(assetList.filter(countsInTotal).map((a) => a.id));
   const [ty, tm] = today.split('-').map(Number);
   const ends = [];
@@ -82,7 +83,7 @@ export function netSeries(tx, assetList, today, n = 12, invest = null) {
     }
     let assets = 0, debts = 0;
     for (const v of bal.values()) { if (v >= 0) assets += v; else debts += v; }
-    const inv = investAt(invest, end);
+    const inv = investAt(invest, end, invIds);
     assets += inv;
     return { key, end, net: Math.round(assets + debts), assets: Math.round(assets), debts: Math.round(debts), invest: Math.round(inv) };
   });

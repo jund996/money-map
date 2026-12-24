@@ -12,11 +12,22 @@ export function readBody(body) {
   try { const d = JSON.parse(m[1]); return d && Array.isArray(d.holdings) ? d : null; } catch { return null; }
 }
 
-/** What one holding is worth: stocks and ETFs by quantity × price, funds by 좌수 × 기준가 / 1000, the rest by value. */
-export function holdingValue(h) {
-  if (h.type === 'stock' && Number(h.qty) > 0 && Number(h.price) > 0) return Math.round(h.qty * h.price);
+/** What one holding is worth in won: stocks and ETFs by quantity × price (US ones × the dollar rate), funds by 좌수 × 기준가 / 1000, the rest by value. */
+export function holdingValue(h, fx = {}) {
+  if (h.type === 'stock' && Number(h.qty) > 0 && Number(h.price) > 0) {
+    const rate = h.currency === 'USD' ? Number(fx?.USD) : 1;
+    if (rate > 0) return Math.round(h.qty * h.price * rate);
+  }
   if (h.type === 'fund' && Number(h.qty) > 0 && Number(h.nav) > 0) return Math.round(h.qty * h.nav / 1000);
   return Math.round(Number(h.value) || 0);
+}
+
+export const OWNER = { me: '본인', daughter: '딸' };
+export const ownerOf = (a) => a.owner || 'me';
+
+/** Account ids whose value counts in the 자산 total and net worth: one's own, and the daughter's only when asked. */
+export function countedIds(data, withDaughter = false) {
+  return new Set((data?.accounts || []).filter((a) => ownerOf(a) === 'me' || withDaughter).map((a) => a.id));
 }
 
 /** Each account with its holdings, today's value, and the change since the last earlier day on record. */
@@ -26,27 +37,27 @@ export function investSummary(data) {
   const days = Object.keys(hist).sort();
   const last = days[days.length - 1], prev = days[days.length - 2];
   const accounts = (data.accounts || []).map((a) => {
-    const holdings = data.holdings.filter((h) => h.acc === a.id).map((h) => ({ ...h, worth: holdingValue(h) }));
+    const holdings = data.holdings.filter((h) => h.acc === a.id).map((h) => ({ ...h, worth: holdingValue(h, data.fx) }));
     const value = holdings.reduce((s, h) => s + h.worth, 0);
     const before = prev != null ? hist[prev]?.[a.id] : null;
-    return { ...a, holdings, value, change: before != null ? value - before : null, cost: Number(a.cost) || null };
+    const cost = holdings.reduce((s, h) => s + (Number(h.cost) || 0), 0) || Number(a.cost) || null;
+    return { ...a, owner: ownerOf(a), holdings, value, change: before != null ? value - before : null, cost };
   });
-  const total = accounts.reduce((s, a) => s + a.value, 0);
-  const beforeTotal = prev ? Object.values(hist[prev] || {}).reduce((s, v) => s + v, 0) : null;
-  return { accounts, total, change: beforeTotal != null ? total - beforeTotal : null, asOf: last || data.asOf || '', since: data.asOf || days[0] || '', pricedAt: data.pricedAt || '' };
+  const sum = (ids) => accounts.filter((a) => !ids || ids.has(a.id)).reduce((s, a) => s + a.value, 0);
+  return { accounts, sum, total: sum(), asOf: last || data.asOf || '', since: data.asOf || days[0] || '', fx: data.fx || null };
 }
 
 /**
  * Investment value at a date: the last recorded day on or before it.
  * Before the first record nothing is counted, so earlier months stay as they were.
  */
-export function investAt(data, date) {
+export function investAt(data, date, ids = null) {
   if (!data) return 0;
   const hist = data.history || {};
   let best = null;
   for (const k of Object.keys(hist)) if (k <= date && (!best || k > best)) best = k;
   if (!best) return 0;
-  return Object.values(hist[best]).reduce((s, v) => s + (Number(v) || 0), 0);
+  return Object.entries(hist[best]).reduce((s, [id, v]) => s + (!ids || ids.has(id) ? Number(v) || 0 : 0), 0);
 }
 
 export function investCached() {
