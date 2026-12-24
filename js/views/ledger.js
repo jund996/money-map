@@ -1,6 +1,6 @@
 // 가계부 tab: daily list, calendar, months of the year, summary. Plus quick entry and text-message paste.
 import * as store from '../store.js';
-import { state, derived, assetName, catName, realOn, realOut, viewTx } from '../store.js';
+import { state, derived, assetName, catName, realOn, realOut, viewTx, shownTx } from '../store.js';
 import { periodRange, shiftMonth, won, todayYmd, addDays, parseYmd, ymd, periodOf } from '../util.js';
 import { inRange, totals, byDay, searchTx, categoryBreakdown, normKey as normKeyLocal } from '../calc.js';
 import { parseQuick, parseSms, readMessages, learnSms, learnMerchants, nearSame, MOVE_WORD, hasForeign } from '../parse.js';
@@ -16,7 +16,7 @@ export function render(ui) {
   if (ui.search) return renderSearch(ui);
   const sd = state.settings.monthStartDay;
   const range = periodRange(ui.year, ui.month, sd);
-  const all = inRange(state.tx, range.start, range.end);
+  const all = inRange(shownTx(), range.start, range.end);
   // 실제 지출로 보기: rows that are left out stay in the list, tagged, but don't count in any total.
   const real = realOn('ledger');
   const outIds = real ? realOut() : null;
@@ -144,7 +144,7 @@ function summary(ui, list, t, range) {
 function renderSearch(ui) {
   const s = ui.search;
   const { assetById } = derived();
-  const all = searchTx(state.tx, s.q, { type: s.type || undefined }, { cat: catName, asset: (id) => assetById.get(id)?.name || '' });
+  const all = searchTx(shownTx(), s.q, { type: s.type || undefined }, { cat: catName, asset: (id) => assetById.get(id)?.name || '' });
   const t = totals(all);
   const shown = all.slice().sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || ''))).slice(0, 300);
   const types = [['', '전체'], ['expense', '지출'], ['income', '수입'], ['transfer', '이체']];

@@ -18,9 +18,9 @@ export function balances(tx) {
   return m;
 }
 
-/** Assets counted in totals: shown and hidden ones, not archived (deleted) ones. */
+/** Assets counted in totals: shown ones. Hidden (숨기기) and archived (deleted) ones are left out. */
 export function countsInTotal(asset) {
-  return asset.status !== 'archived' && asset.includeInTotal !== false;
+  return asset.status !== 'archived' && asset.status !== 'hidden' && asset.includeInTotal !== false;
 }
 
 export function assetTotals(assets, bal) {

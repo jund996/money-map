@@ -54,7 +54,7 @@ export const isCardAsset = (a) => !!a && isCardGroup(derived().groupById.get(a.g
 /** Entries that 실제 지출 보기 leaves out (see real.js). */
 export function realOut() {
   const d = derived();
-  if (!d.realOut) d.realOut = excluded(state.tx, { big: state.settings.realBig ?? BIG_DEFAULT, regular: state.settings.coach?.fixed || [] });
+  if (!d.realOut) d.realOut = excluded(shownTx(), { big: state.settings.realBig ?? BIG_DEFAULT, regular: state.settings.coach?.fixed || [] });
   return d.realOut;
 }
 /** Whether a screen ('ledger' | 'stats' | 'budget') shows real spending. */
@@ -68,16 +68,33 @@ export const outFor = (screen) => (realOn(screen) ? realOut() : new Map());
  * The entries a screen counts: all of them, or without those 실제 지출 보기 leaves out.
  * With 목돈 예산 set, the budget screen also leaves out lump-category spending: the monthly budget is for the rest.
  */
+/**
+ * Entries that count anywhere: those on a hidden asset (숨기기) are left out of every list, total and chart.
+ * A transfer stays while one side is shown, so that side's balance is right; it goes when no shown side is left.
+ */
+export function shownTx() {
+  const d = derived();
+  if (!d.shown) {
+    const hidden = new Set(state.assets.filter((a) => a.status === 'hidden').map((a) => a.id));
+    if (!hidden.size) d.shown = state.tx;
+    else {
+      const out = (id) => !id || hidden.has(id);
+      d.shown = state.tx.filter((e) => (e.type === 'transfer' ? !(out(e.assetId) && out(e.toAssetId)) : !hidden.has(e.assetId)));
+    }
+  }
+  return d.shown;
+}
+
 export function viewTx(screen) {
   const real = realOn(screen);
   const lump = screen === 'budget' && lumpOn();
-  if (!real && !lump) return state.tx;
+  if (!real && !lump) return shownTx();
   const d = derived();
   const ck = `tx${real ? 'R' : ''}${lump ? 'L' : ''}`;
   if (!d[ck]) {
     const x = real ? realOut() : new Map();
     const cats = lump ? lumpCats() : new Set();
-    d[ck] = state.tx.filter((e) => !x.has(e.id) && !(e.type === 'expense' && cats.has(e.categoryId || 'none')));
+    d[ck] = shownTx().filter((e) => !x.has(e.id) && !(e.type === 'expense' && cats.has(e.categoryId || 'none')));
   }
   return d[ck];
 }

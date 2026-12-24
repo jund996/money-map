@@ -1,6 +1,6 @@
 // 실제 지출로 보기: the switch on each screen and the list of entries it leaves out.
 import * as store from '../store.js';
-import { state, catName, realOut, DEFAULT_SETTINGS } from '../store.js';
+import { state, catName, realOut, DEFAULT_SETTINGS, shownTx } from '../store.js';
 import { won } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
 import { WHY_LABEL, BIG_DEFAULT } from '../real.js';
@@ -23,7 +23,7 @@ export function realList(start, end) {
     const draw = () => {
       const x = realOut();
       const byId = new Map(state.tx.map((e) => [e.id, e]));
-      const list = state.tx.filter((e) => e.date >= start && e.date <= end && x.has(e.id))
+      const list = shownTx().filter((e) => e.date >= start && e.date <= end && x.has(e.id))
         .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
       const big = state.settings.realBig ?? BIG_DEFAULT;
       const groups = ['back', 'big', 'mark'].map((w) => ({ w, items: list.filter((e) => x.get(e.id).why === w) })).filter((g) => g.items.length);

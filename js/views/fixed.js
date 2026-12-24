@@ -1,6 +1,6 @@
 // 예산 › 고정지출: subscriptions and fixed costs found from past payments (see fixed.js).
 import * as store from '../store.js';
-import { state, catName, assetName } from '../store.js';
+import { state, catName, assetName, shownTx } from '../store.js';
 import { won, todayYmd } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
 import { findRegular } from '../fixed.js';
@@ -12,7 +12,7 @@ const mw = (v) => (v >= 10000 ? `${Math.round(v / 10000).toLocaleString('ko-KR')
 const hideSet = () => new Set(state.settings.fixedHide || []);
 
 export function regular() {
-  return findRegular(state.tx, { today: todayYmd(), catName, assetName, hide: hideSet() });
+  return findRegular(shownTx(), { today: todayYmd(), catName, assetName, hide: hideSet() });
 }
 
 function rowOf(x) {

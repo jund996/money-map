@@ -1,6 +1,6 @@
 // 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
 import * as store from '../store.js';
-import { state, catName, sortedCategories, viewTx, realOn, realOut as realOutMap, lumpOn, lumpCats } from '../store.js';
+import { state, catName, sortedCategories, viewTx, shownTx, realOn, realOut as realOutMap, lumpOn, lumpCats } from '../store.js';
 import { lumpNow } from './lump.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
@@ -199,7 +199,7 @@ function lumpOutLine(k, sd) {
   const x = realOn('budget') ? realOutMap() : null;
   const by = new Map();
   let sum = 0;
-  for (const e of state.tx) {
+  for (const e of shownTx()) {
     if (e.type !== 'expense' || !cats.has(e.categoryId || 'none') || (x && x.has(e.id))) continue;
     const p = periodOf(e.date, sd);
     if (ymKey(p.year, p.month) !== k) continue;

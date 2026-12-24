@@ -1,6 +1,6 @@
 // 목돈 예산 (예산 › 예산 코치): set it up, and list what it has been spent on.
 import * as store from '../store.js';
-import { state, catName, sortedCategories, outFor, lumpOn } from '../store.js';
+import { state, catName, sortedCategories, outFor, lumpOn, shownTx } from '../store.js';
 import { won, parseAmount, periodOf, shiftMonth, todayYmd } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
 import { LUMP_WORDS, lumpStatus, lumpPast } from '../lump.js';
@@ -21,7 +21,7 @@ export function lumpNow(k) {
   if (!lumpOn()) return null;
   const L = state.settings.lump;
   const nk = nowKey();
-  return lumpStatus({ tx: state.tx, out: outFor('budget'), cats: new Set(L.cats || []), yearly: L.yearly, start: L.start || nk, nowK: k < nk ? k : nk, keyOf });
+  return lumpStatus({ tx: shownTx(), out: outFor('budget'), cats: new Set(L.cats || []), yearly: L.yearly, start: L.start || nk, nowK: k < nk ? k : nk, keyOf });
 }
 
 /** The setup sheet: the year's amount, the month it starts and the categories it covers. */
@@ -39,7 +39,7 @@ export function editLump(ui) {
 
   sheet(lumpOn() ? '목돈 예산 고치기' : '목돈 예산 정하기', (body, close) => {
     const draw = () => {
-      const past = lumpPast({ tx: state.tx, out: outFor('budget'), cats: picked, nowK: nk, keyOf });
+      const past = lumpPast({ tx: shownTx(), out: outFor('budget'), cats: picked, nowK: nk, keyOf });
       body.innerHTML = `<div class="form">
         <p class="note">선물, 여행, 가구처럼 가끔 크게 나가는 돈은 월 예산에서 빼고 1년 단위 목돈 예산으로 따로 봐요. 매달 1/12씩 쌓이는 걸로 계산해요.</p>
         <div class="field"><label>1년 목돈 예산</label><input inputmode="numeric" data-amt value="${amount || ''}" placeholder="예: 15000000"></div>

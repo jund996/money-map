@@ -1,6 +1,6 @@
 // 월간 리포트 sheet: last month's spending, net worth and investment results on one screen.
 import * as store from '../store.js';
-import { state, catName } from '../store.js';
+import { state, catName, shownTx } from '../store.js';
 import { won, todayYmd } from '../util.js';
 import { monthReport, reportMonth, shiftYm } from '../report.js';
 import { esc, sheet } from '../ui.js';
@@ -39,7 +39,7 @@ export function openReport(ym0) {
   if (state.settings.reportSeen !== newest) store.saveSettings({ reportSeen: newest });
   sheet('월간 리포트', (body) => {
     const draw = () => {
-      const r = monthReport({ tx: state.tx, assets: state.assets, invest: state.invest, ym, today });
+      const r = monthReport({ tx: shownTx(), assets: state.assets, invest: state.invest, ym, today });
       const cats = r.cats.slice(0, 5);
       const inv = r.invest;
       body.innerHTML = `<div class="seg" style="margin:4px 10px 8px;display:flex;align-items:center;justify-content:space-between">

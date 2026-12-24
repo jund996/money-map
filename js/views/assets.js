@@ -20,7 +20,7 @@ export function render(ui) {
   const inv = investSummary(state.invest);
   if (inv) { const v = inv.sum(countedIds(state.invest, withDaughter())); t.assets += v; t.net += v; }
   const groups = [...state.groups].sort((a, b) => a.order - b.order);
-  // Assets set to "숨기기" stay out of this list until "숨긴 자산 보기" is on. Totals still count them.
+  // Assets set to "숨기기" stay out of this list until "숨긴 자산 보기" is on, and out of every total, list and chart.
   const show = (a) => a.status === 'archived' ? ui.showArchived : a.status !== 'hidden' || ui.showHidden;
   let body = '';
   const sections = [...groups, { id: null, name: '그룹 없음' }];
@@ -28,7 +28,7 @@ export function render(ui) {
     const inGroup = state.assets.filter((a) => (a.groupId || null) === g.id);
     const items = inGroup.filter(show).sort((a, b) => a.order - b.order);
     if (!items.length) continue;
-    const counted = inGroup.filter((a) => a.status !== 'archived' && a.includeInTotal !== false);
+    const counted = inGroup.filter((a) => a.status !== 'archived' && a.status !== 'hidden' && a.includeInTotal !== false);
     if (isCardGroup(g)) { body += cardGroupHtml(g, items, counted, balances); continue; }
     const sum = counted.reduce((s, a) => s + (balances.get(a.id) || 0), 0);
     body += `<div class="card asset-group"><div class="grp-head"><span>${esc(g.name)}</span><span class="num ${sum < 0 ? 'exp' : ''}">${won(sum)}</span></div>
@@ -144,7 +144,7 @@ function netDetail() {
         <div class="card"><h3>월말 순자산 <span class="h3-note">최근 ${rows.length}달</span></h3>
           ${rows.map((r, i) => `<div class="li"><div class="l">${r.key.slice(0, 4)}년 ${Number(r.key.slice(5))}월${i === 0 ? ' <span class="tag good">지금</span>' : ''}<div class="s">자산 ${eok(r.assets)} · 부채 ${eok(r.debts)}</div></div>
             <div class="r"><div class="num">${eok(r.net)}</div>${r.d == null ? '' : `<div class="s num ${r.d > 0 ? 'inc' : r.d < 0 ? 'exp' : 'mut'}" style="font-size:11px">${signed(r.d)}</div>`}</div></div>`).join('')}</div>
-        <div class="form"><p class="note">자산 탭 합계에 들어가는 자산만 셌어요. 숨긴 자산은 들어가고, 합계에서 뺀 자산과 삭제한 자산은 빠져요.${investNote()}</p></div>`;
+        <div class="form"><p class="note">자산 탭 합계에 들어가는 자산만 셌어요. 숨긴 자산, 합계에서 뺀 자산, 삭제한 자산은 빠져요.${investNote()}</p></div>`;
       // A fix opens its entry, where it can be changed or deleted like any 잔액 수정.
       body.querySelectorAll('[data-fix]').forEach((r) => r.onclick = () => { const e = state.tx.find((x) => x.id === r.dataset.fix); if (e) openEntry(e); });
       body.querySelector('[data-sync]').onchange = async (ev) => {
@@ -274,7 +274,7 @@ function pickHidden() {
       const groups = [...state.groups].sort((a, b) => a.order - b.order);
       const { balances } = derived();
       const sections = [...groups, { id: null, name: '그룹 없음' }];
-      body.innerHTML = `<div class="form"><p class="note">체크한 자산은 자산 목록에서 숨겨요. 합계와 내역은 그대로예요.</p></div>` + sections.map((g) => {
+      body.innerHTML = `<div class="form"><p class="note">체크한 자산은 자산 목록에서 숨기고, 합계·순자산·자산 배분·내역·통계·예산·월간 리포트 어디에도 넣지 않아요. 다른 자산과 오간 이체는 그쪽 잔액이 맞게 남겨요. 체크를 풀면 원래대로 돌아와요.</p></div>` + sections.map((g) => {
         const items = state.assets.filter((a) => (a.groupId || null) === g.id && a.status !== 'archived').sort((a, b) => a.order - b.order);
         if (!items.length) return '';
         return `<div class="card"><div class="grp-head"><span>${esc(g.name)}</span></div>${items.map((a) => {
@@ -350,7 +350,7 @@ export function editAsset(a = null) {
         <div class="field"><label>그룹</label><select data-f="groupId">${groups.map((g) => `<option value="${esc(g.id)}" ${g.id === x.groupId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">+ 새 그룹</option></select></div>
         <div class="field"><label>상태</label><select data-f="status">
           <option value="active" ${x.status === 'active' ? 'selected' : ''}>보이기</option>
-          <option value="hidden" ${x.status === 'hidden' ? 'selected' : ''}>숨기기 (합계에는 포함)</option>
+          <option value="hidden" ${x.status === 'hidden' ? 'selected' : ''}>숨기기 (어디에도 반영 안 함)</option>
           <option value="archived" ${x.status === 'archived' ? 'selected' : ''}>삭제 (기록만 남김)</option></select></div>
         <div class="field"><label>합계 포함</label><input type="checkbox" data-f="includeInTotal" ${x.includeInTotal === false ? '' : 'checked'} style="width:auto;justify-self:start"></div>
       </div>
@@ -434,7 +434,7 @@ function myAllocation(inv, withBank) {
   if (withBank) {
     const { balances, groupById } = derived();
     for (const a of state.assets) {
-      if (a.status === 'archived' || a.includeInTotal === false || cardGroup(groupById.get(a.groupId)) || INVEST_NAME.test(a.name || '')) continue;
+      if (a.status === 'archived' || a.status === 'hidden' || a.includeInTotal === false || cardGroup(groupById.get(a.groupId)) || INVEST_NAME.test(a.name || '')) continue;
       const v = balances.get(a.id) || 0;
       if (v > 0) bank.push({ name: a.name, amount: v });
     }

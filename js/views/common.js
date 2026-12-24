@@ -1,5 +1,5 @@
 // Pieces shared by several screens.
-import { state, assetName, catName, realOn, realOut, takeSynced } from '../store.js';
+import { state, assetName, catName, realOn, realOut, takeSynced, shownTx } from '../store.js';
 import { won, weekday } from '../util.js';
 import { esc, icon } from '../ui.js';
 
@@ -33,7 +33,7 @@ export function realBar(screen, range, label = '') {
   const on = realOn(screen);
   const x = realOut();
   let n = 0, sum = 0;
-  for (const e of state.tx) {
+  for (const e of shownTx()) {
     if (e.date < range.start || e.date > range.end) continue;
     const r = x.get(e.id);
     if (!r) continue;

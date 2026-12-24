@@ -77,7 +77,8 @@ test('balances, totals and transfers', () => {
   assert.equal(b.get('bank'), 650);
   assert.equal(b.get('card'), 0);
   assert.deepEqual(totals(tx), { income: 1000, expense: 300, net: 700 });
-  const t = assetTotals([{ id: 'bank', status: 'hidden' }, { id: 'old', status: 'archived' }], new Map([['bank', 650], ['old', -9]]));
+  // Hidden (숨기기) and archived assets stay out of totals.
+  const t = assetTotals([{ id: 'bank' }, { id: 'hid', status: 'hidden' }, { id: 'old', status: 'archived' }], new Map([['bank', 650], ['hid', 99], ['old', -9]]));
   assert.deepEqual(t, { assets: 650, liabilities: 0, net: 650 });
   assert.equal(categoryBreakdown(tx, 'expense').rows[0].pct, 100);
 });
