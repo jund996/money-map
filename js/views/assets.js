@@ -396,15 +396,20 @@ export function editAsset(a = null) {
       close(); toast('저장했어요');
     };
     body.querySelector('[data-del]')?.addEventListener('click', async () => {
-      const used = state.tx.some((e) => e.assetId === x.id || e.toAssetId === x.id);
-      if (used) {
-        if (!(await confirmBox('이 자산에 내역이 있어서 완전히 지우면 기록이 깨져요. 대신 "삭제한 자산"으로 옮겨 기록은 남길게요.', '옮기기'))) return;
-        await store.saveItem('assets', { ...x, status: 'archived' });
-      } else {
-        if (!(await confirmBox(`${x.name}을(를) 지울까요?`, '지우기', true))) return;
-        await store.deleteItem('assets', x.id);
+      const used = state.tx.filter((e) => e.assetId === x.id || e.toAssetId === x.id);
+      if (!used.length) {
+        if (!(await confirmBox(`${x.name}을(를) 지울까요? 되돌릴 수 없어요.`, '지우기', true))) return;
+        await store.deleteAsset(x.id, 'keep');
+        close(); toast('지웠어요');
+        return;
       }
-      close(); toast('정리했어요');
+      const mode = await deleteChoice(x, used);
+      if (!mode) return;
+      if (mode === 'archive') { await store.saveItem('assets', { ...x, status: 'archived' }); close(); toast('삭제한 자산으로 옮겼어요'); return; }
+      const what = mode === 'all' ? `${wa(x.name)} 내역 ${used.length}건을 모두 지워요.` : `${x.name}만 지우고 내역 ${used.length}건은 남겨요.`;
+      if (!(await confirmBox(`${what} 되돌릴 수 없어요. 정말 지울까요?`, '지우기', true))) return;
+      await store.deleteAsset(x.id, mode);
+      close(); toast(mode === 'all' ? `자산과 내역 ${used.length}건을 지웠어요` : '자산을 지웠어요. 내역은 남겼어요');
     });
   }, { full: true });
 }
@@ -526,4 +531,25 @@ function wa(name) {
   const code = c.charCodeAt(0) - 0xac00;
   const batchim = code >= 0 && code < 11172 ? code % 28 !== 0 : /[LMNR]$/i.test(c);
   return `${name}${batchim ? '과' : '와'}`;
+}
+
+/** What to do with an asset's entries when it is deleted: 'all', 'keep', 'archive', or null. */
+function deleteChoice(x, used) {
+  return new Promise((resolve) => {
+    let done = false;
+    const transfers = used.filter((e) => e.type === 'transfer').length;
+    const linked = linkedTo(x.name);
+    sheet('자산 지우기', (b, c) => {
+      b.innerHTML = `<div class="form"><p class="note" style="font-size:15px;color:var(--text)">${esc(x.name)}에 내역이 ${used.length}건 있어요. 어떻게 할까요?</p>
+        ${linked ? `<p class="note">이 통장은 ${esc(linked.replace(' · 현금은 여기서 세요', ''))}이에요. 지우면 그 계좌의 현금이 합계에서 빠져요.</p>` : ''}
+        <button class="btn danger" data-m="all">자산과 내역 ${used.length}건 모두 지우기</button>
+        ${transfers ? `<p class="note">이 중 ${transfers}건은 다른 자산과 오간 이체라, 지우면 그 자산 잔액도 바뀌어요.</p>` : ''}
+        <button class="btn ghost" data-m="keep">자산만 지우고 내역은 남기기</button>
+        <p class="note">내역의 자산 칸이 비고, 수입·지출 합계는 그대로예요.</p>
+        <button class="btn ghost" data-m="archive">삭제한 자산으로 옮기기 (나중에 되살릴 수 있어요)</button>
+        <button class="btn ghost" data-no>취소</button></div>`;
+      b.querySelectorAll('[data-m]').forEach((btn) => btn.onclick = () => { done = true; resolve(btn.dataset.m); c(); });
+      b.querySelector('[data-no]').onclick = () => c();
+    }, { onClose: () => { if (!done) resolve(null); } });
+  });
 }
