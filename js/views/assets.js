@@ -6,6 +6,7 @@ import { assetTotals, effects, cardBill } from '../calc.js';
 import { netSeries } from '../networth.js';
 import { investSummary, countedIds, profitOf, OWNER } from '../invest.js';
 import { allocation, leanNote } from '../alloc.js';
+import { divPlan } from '../divs.js';
 import { isCardGroup as cardGroup } from '../store.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { inboxConf, sendPick } from '../inbox.js';
@@ -49,6 +50,7 @@ export function render(ui) {
     ${netCard()}
     ${investCard(inv)}
     ${allocCard(inv)}
+    ${divCard(inv)}
     ${body}
     ${hidden || archived ? '<div class="form">' : ''}
     ${hidden ? `<button class="btn ghost" data-act="toggleHidden">${ui.showHidden ? '숨긴 자산 가리기' : `숨긴 자산 ${hidden}개 보기`}</button>` : ''}
@@ -412,6 +414,7 @@ const actions = {
   invest: (t) => investSheet(t.dataset.id),
   pendingTrades: () => pendingSheet(),
   alloc: () => allocSheet(),
+  divs: () => divSheet(),
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },
@@ -471,6 +474,40 @@ function allocSheet() {
         await store.saveSettings({ allocBank: ev.target.checked });
         draw();
       });
+    };
+    draw();
+  }, { full: true });
+}
+
+// ---- 배당 예상 ----
+const planOf = (inv, owner) => divPlan(inv.accounts.filter((a) => a.owner === owner), state.invest?.divs || {}, inv.fx || state.invest?.fx);
+
+function divCard(inv) {
+  if (!inv || !state.invest?.divs) return '';
+  const p = planOf(inv, 'me');
+  if (!p.total) return '';
+  const now = new Date().getMonth();
+  const next = [0, 1, 2].map((i) => (now + i) % 12);
+  return `<div class="card asset-group" data-act="divs"><div class="grp-head"><span>배당 예상 · 본인 <span class="h3-note">1년, 세전</span></span><span class="num">${won(p.total)}</span></div>
+    <div class="li"><div class="l"><div class="s">${next.map((m) => `${m + 1}월 ${eok(p.byMonth[m])}`).join(' · ')}</div></div><div class="r">›</div></div></div>`;
+}
+
+function divSheet() {
+  let owner = 'me';
+  sheet('배당 예상', (body) => {
+    const draw = () => {
+      const inv = investSummary(state.invest);
+      if (!inv) return;
+      const p = planOf(inv, owner);
+      const max = Math.max(1, ...p.byMonth);
+      const owners = Object.keys(OWNER).filter((o) => inv.accounts.some((a) => a.owner === o));
+      const mm = (ms) => (ms.length === 12 ? '매달' : ms.map((m) => `${m}월`).join('·'));
+      body.innerHTML = `${owners.length > 1 ? `<div class="seg" style="margin:4px 10px">${owners.map((o) => `<button class="${o === owner ? 'on' : ''}" data-o="${o}">${OWNER[o]}</button>`).join('')}</div>` : ''}
+        <div class="sumstrip num"><div><div class="k">1년 예상 (세전)</div><div class="v inc">${won(p.total)}</div></div><div><div class="k">한 달 평균</div><div class="v">${won(Math.round(p.total / 12))}</div></div></div>
+        <div class="card" style="padding:10px 12px"><div class="div-bars">${p.byMonth.map((v, i) => `<div><i style="height:${Math.round((v / max) * 60)}px"></i><span>${i + 1}</span></div>`).join('')}</div></div>
+        <div class="card">${p.rows.map((r) => `<div class="li"><div class="l">${esc(r.name)}<div class="s">${esc(r.accName)} · ${mm(r.months)}${r.cur === 'USD' ? ` · 1주 1년 $${r.perShare}` : ` · 1주 1년 ${won(Math.round(r.perShare))}원`}${r.special ? ' · 특별배당 뺌' : ''}</div></div><div class="r num">${won(r.perYear)}</div></div>`).join('') || '<div class="li mut">배당을 주는 상품이 없어요.</div>'}</div>
+        <div class="form"><p class="note">지난 1년 동안 실제로 나온 배당(분배금)에 지금 가진 수량을 곱한 값이라 앞으로 달라질 수 있어요. 지급 월은 지난 배당 날짜로 짐작했어요(국내 ETF는 월말 기준이라 다음 달 초에 들어와요).${owner === 'me' ? ' 연금계좌 배당은 계좌 안에 현금으로 쌓이고 세금은 나중에 연금을 받을 때 내요.' : ' 미국 주식 배당은 달러로 들어오고, 원화는 지금 환율로 바꾼 값이에요.'} 한 번만 나온 큰 배당(특별배당)은 빼고 평소 배당으로 셌어요. 배당 정보는 일주일에 한 번 새로 받아요.${p.unknown.length ? ` 배당 정보를 찾지 못한 상품: ${esc(p.unknown.join(', '))}.` : ''}</p></div>`;
+      body.querySelectorAll('[data-o]').forEach((b) => b.addEventListener('click', () => { owner = b.dataset.o; draw(); }));
     };
     draw();
   }, { full: true });
