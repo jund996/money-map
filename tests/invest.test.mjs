@@ -87,3 +87,23 @@ test('수익률 against 매입금액, leaving cash without a 매입금액 out', 
   assert.equal(Math.round(all.rate * 100) / 100, 43.64);
   assert.deepEqual(profit(100, 0), { worth: 100, cost: 0, pl: null, rate: null });
 });
+
+test('an account with 원금 shows 수익률 against it, holdings stay against 매입금액', () => {
+  const d = {
+    accounts: [{ id: 'a', name: '샘플 연금', principal: 100000 }, { id: 'b', name: '샘플 IRP' }],
+    holdings: [
+      { acc: 'a', name: '샘플 ETF', code: '000001', type: 'stock', qty: 10, price: 15000, cost: 120000 },
+      { acc: 'a', name: '현금', type: 'cash', value: 10000 },
+      { acc: 'b', name: '샘플 ETF', code: '000001', type: 'stock', qty: 1, price: 15000, cost: 10000 },
+    ],
+  };
+  const s = investSummary(d);
+  const [a, b] = s.accounts;
+  assert.equal(a.basis, 'principal');
+  assert.equal(a.pl, 60000);
+  assert.equal(Math.round(a.rate), 60);
+  assert.equal(a.holdings[0].pl, 30000);
+  assert.equal(b.basis, 'cost');
+  assert.equal(b.pl, 5000);
+  assert.equal(profitOf(s.accounts).cost, 110000);
+});

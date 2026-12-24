@@ -176,8 +176,8 @@ function investCard(inv) {
     const p = profitOf(list);
     const foot = o === 'me' ? '' : '<div class="li"><div class="l"><div class="s">자산 합계와 순자산에는 넣지 않아요.</div></div></div>';
     return `<div class="card asset-group invest-card"><div class="grp-head"><span>투자 · ${OWNER[o]} <span class="h3-note">${esc(when)}</span></span><span class="num">${won(total)}</span></div>
-    ${p.pl != null ? `<div class="li"><div class="l"><div class="s">매입 ${eok(p.cost)} · 평가손익</div></div><div class="r num ${toneOf(p.pl)}">${plText(p.pl, p.rate)}</div></div>` : ''}
-    ${list.map((a) => `<div class="li" data-act="invest" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${a.holdings.length}개 상품${a.rate != null ? ` · 수익률 <span class="${toneOf(a.pl)}">${pct(a.rate)}</span>` : ''}</div></div>
+    ${p.pl != null ? `<div class="li"><div class="l"><div class="s">${list.every((a) => a.basis === 'principal') ? '원금' : list.some((a) => a.basis === 'principal') ? '원금·매입' : '매입'} ${eok(p.cost)} · 평가손익</div></div><div class="r num ${toneOf(p.pl)}">${plText(p.pl, p.rate)}</div></div>` : ''}
+    ${list.map((a) => `<div class="li" data-act="invest" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${a.holdings.length}개 상품${a.rate != null ? ` · ${a.basis === "principal" ? "원금 대비 " : ""}수익률 <span class="${toneOf(a.pl)}">${pct(a.rate)}</span>` : ''}</div></div>
       <div class="r"><div class="num">${won(a.value)}</div>${chg(a.change)}</div></div>`).join('')}${foot}</div>`;
   }).join('');
 }
@@ -194,6 +194,7 @@ function investSheet(id) {
         <div><div class="k">평가액</div><div class="v">${won(a.value)}</div></div>
         <div><div class="k">평가손익</div><div class="v ${toneOf(a.pl)}">${a.pl == null ? '-' : `${a.pl > 0 ? '+' : ''}${won(a.pl)}`}</div></div>
         <div><div class="k">수익률</div><div class="v ${toneOf(a.pl)}">${a.rate == null ? '-' : pct(a.rate)}</div></div></div>
+      <p class="note" style="margin:4px 2px 8px">${a.basis === 'principal' ? `계좌 수익률: 넣은 원금 ${won(a.cost)}원 기준(증권사 화면과 같은 기준) · 종목 수익률: 매입금액 기준` : '수익률: 매입금액 기준'}</p>
       <div class="card">${rows.map((h) => {
         const usd = (v) => `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         const detail = h.type === 'stock' && h.qty && h.currency === 'USD' ? `${h.qty.toLocaleString('ko-KR')}주 × ${usd(h.price)}` : h.type === 'stock' && h.qty ? `${h.qty.toLocaleString('ko-KR')}주 × ${won(h.price)}원` : h.type === 'fund' && h.qty && h.nav ? `${h.qty.toLocaleString('ko-KR')}좌 · 기준가 ${h.nav.toLocaleString('ko-KR')}` : '';
@@ -201,7 +202,7 @@ function investSheet(id) {
         const plLine = h.pl == null ? '' : `<div class="s num ${toneOf(h.pl)}" style="font-size:11px">${h.pl > 0 ? '+' : ''}${won(h.pl)} (${pct(h.rate)})</div>`;
         return `<div class="li"><div class="l">${esc(h.name)}<div class="s">${esc([detail, h.cost ? `매입 ${won(h.cost)}` : '', when].filter(Boolean).join(' · '))}</div></div><div class="r"><div class="num">${won(h.worth)}</div>${plLine}</div></div>`;
       }).join('')}</div>
-      <div class="form"><p class="note">ETF·주식은 평일 오후 4시 40분마다 가장 최근 종가로 평가액이 바뀌어요. 미국 주식은 그때 환율로 원화로 바꿔요.${a.holdings.some((h) => h.currency === 'USD') && inv.fx?.USD ? ` 지금 환율은 1달러 ${won(inv.fx.USD)}원이에요.` : ''} 수익률은 매입금액 대비이고, 매입금액이 없는 현금은 빼고 셌어요. 펀드와 현금·예금은 마지막으로 받은 계좌현황 금액 그대로예요. 수량은 계좌현황을 받은 날 기준이에요.</p></div>`;
+      <div class="form"><p class="note">ETF·주식은 평일 오후 4시 40분마다 가장 최근 종가로 평가액이 바뀌어요. 미국 주식은 그때 환율로 원화로 바꿔요.${a.holdings.some((h) => h.currency === 'USD') && inv.fx?.USD ? ` 지금 환율은 1달러 ${won(inv.fx.USD)}원이에요.` : ''}${a.basis === 'principal' ? ' 계좌 수익률은 넣은 원금 대비라서 팔아서 남긴 이익과 배당도 들어가요. 종목 수익률은 매입금액 대비예요.' : ' 수익률은 매입금액 대비이고, 매입금액이 없는 현금은 빼고 셌어요.'} 펀드와 현금·예금은 마지막으로 받은 계좌현황 금액 그대로예요. 수량은 계좌현황을 받은 날 기준이에요.</p></div>`;
   }, { full: true });
 }
 

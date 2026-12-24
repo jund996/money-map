@@ -53,8 +53,11 @@ export function investSummary(data) {
     for (const h of holdings) Object.assign(h, profit(h.worth, Number(h.cost) || 0));
     // 수익률 against 매입금액: only holdings with a 매입금액 count, so cash does not dilute it.
     const costed = holdings.filter((h) => Number(h.cost) > 0);
-    const p = profit(costed.reduce((s, h) => s + h.worth, 0), costed.reduce((s, h) => s + Number(h.cost), 0));
-    return { ...a, owner: ownerOf(a), holdings, value, change: before != null ? value - before : null, cost: p.cost || null, worthCosted: p.worth, pl: p.pl, rate: p.rate };
+    let p = profit(costed.reduce((s, h) => s + h.worth, 0), costed.reduce((s, h) => s + Number(h.cost), 0));
+    // With the account's 원금 (what was paid in, as the brokerage counts it) the 수익률 matches the brokerage's own screen.
+    const principal = Number(a.principal) > 0 ? Number(a.principal) : 0;
+    if (principal) p = profit(value, principal);
+    return { ...a, owner: ownerOf(a), holdings, value, change: before != null ? value - before : null, basis: principal ? 'principal' : 'cost', cost: p.cost || null, worthCosted: p.worth, pl: p.pl, rate: p.rate };
   });
   const sum = (ids) => accounts.filter((a) => !ids || ids.has(a.id)).reduce((s, a) => s + a.value, 0);
   return { accounts, sum, total: sum(), asOf: last || data.asOf || '', since: data.asOf || days[0] || '', fx: data.fx || null };
