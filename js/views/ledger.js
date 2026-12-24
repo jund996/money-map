@@ -8,6 +8,7 @@ import { fxRates, refreshFx } from '../fx.js';
 import { esc, icon, sheet, toast } from '../ui.js';
 import { monthNav, periodNote, sumStrip, dayGroupHtml, rowHtml, realBar, dimRows, syncedNote } from './common.js';
 import { openEntry, defaultAssetId, pickCategory, pickAsset } from './entry.js';
+import { reportBanner, reportActions } from './report.js';
 
 const VIEWS = [['daily', '일일'], ['calendar', '달력'], ['monthly', '월별'], ['summary', '요약']];
 
@@ -39,6 +40,7 @@ export function render(ui) {
       <div class="seg">${VIEWS.map(([k, l]) => `<button class="${ui.ledgerView === k ? 'on' : ''}" data-act="view" data-v="${k}">${l}</button>`).join('')}</div>
     </header>
     ${ui.smsPrompt ? '<div class="banner"><span>카드 문자나 알림 캡처를 담아 두셨나요?</span><span class="banner-acts"><button data-act="smsClip">붙여넣기</button><button class="banner-x" data-act="smsDismiss" aria-label="안내 닫기">×</button></span></div>' : ''}
+    ${reportBanner()}
     ${backupBanner()}
     ${ui.ledgerView === 'monthly' ? '' : sumStrip(t)}
     ${ui.ledgerView === 'monthly' ? realBar('ledger', yearSpan(ui), `${ui.year}년`) : realBar('ledger', range, `${ui.month}월`)}
@@ -193,6 +195,7 @@ function newDraft(ui) {
 }
 
 const actions = {
+  ...reportActions,
   view: (t, ui) => { ui.ledgerView = t.dataset.v; ui.rerender(); },
   calDay: (t, ui) => { ui.calSel = t.dataset.d; ui.rerender(); },
   goMonth: (t, ui) => { ui.month = Number(t.dataset.m); ui.ledgerView = 'daily'; ui.rerender(); },

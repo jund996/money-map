@@ -8,9 +8,10 @@ import { makeBackup, readBackup, makeCsv } from '../backup.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { assetOptions } from './entry.js';
 import { editAsset } from './assets.js';
+import { openReport } from './report.js';
 import { inboxConf, setInbox, defaultRepo, testInbox } from '../inbox.js';
 
-export const APP_VERSION = '0.14.5';
+export const APP_VERSION = '0.14.6';
 
 export function render(ui) {
   const s = state.settings;
@@ -22,6 +23,7 @@ export function render(ui) {
       ${li('categories', '분류 관리', `지출 ${sortedCategories('expense').length}개 · 수입 ${sortedCategories('income').length}개`)}
       ${li('assetsManage', '자산·그룹 관리', `자산 ${state.assets.filter((a) => a.status !== 'archived').length}개`)}
       ${li('recurring', '반복 내역', state.recurring.length ? `${state.recurring.length}개` : '매달 같은 날 자동으로 넣기')}
+      ${li('report', '월간 리포트', '지난달 지출·순자산·투자를 한 화면에')}
       ${li('smsSetup', '문자·알림 자동 입력', inboxConf() ? '알림 받는 곳 연결됨 · 열면 바로 들어와요' : s.smsShortcut ? '켜짐 · 아이폰 단축어 연결' : '단축어로 카드 문자·이체 알림 넘기기')}
     </div>
     <div class="card"><h3>데이터 지키기</h3>
@@ -486,6 +488,7 @@ function smsSetup() {
 }
 
 const actions = {
+  report: () => openReport(),
   smsSetup,
   startDay, backupEvery, recurring, storage,
   categories: () => categories(),
