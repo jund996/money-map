@@ -23,6 +23,16 @@ export function holdingValue(h, fx = {}) {
 }
 
 export const OWNER = { me: '본인', daughter: '딸' };
+
+/** 평가손익 and 수익률 (%) of a value against what was paid. rate is null when nothing was paid. */
+export function profit(worth, cost) {
+  return { worth, cost, pl: cost > 0 ? worth - cost : null, rate: cost > 0 ? ((worth - cost) / cost) * 100 : null };
+}
+
+/** The same for several accounts together. */
+export function profitOf(accounts) {
+  return profit(accounts.reduce((s, a) => s + (a.worthCosted || 0), 0), accounts.reduce((s, a) => s + (a.cost || 0), 0));
+}
 export const ownerOf = (a) => a.owner || 'me';
 
 /** Account ids whose value counts in the 자산 total and net worth: one's own, and the daughter's only when asked. */
@@ -40,8 +50,11 @@ export function investSummary(data) {
     const holdings = data.holdings.filter((h) => h.acc === a.id).map((h) => ({ ...h, worth: holdingValue(h, data.fx) }));
     const value = holdings.reduce((s, h) => s + h.worth, 0);
     const before = prev != null ? hist[prev]?.[a.id] : null;
-    const cost = holdings.reduce((s, h) => s + (Number(h.cost) || 0), 0) || Number(a.cost) || null;
-    return { ...a, owner: ownerOf(a), holdings, value, change: before != null ? value - before : null, cost };
+    for (const h of holdings) Object.assign(h, profit(h.worth, Number(h.cost) || 0));
+    // 수익률 against 매입금액: only holdings with a 매입금액 count, so cash does not dilute it.
+    const costed = holdings.filter((h) => Number(h.cost) > 0);
+    const p = profit(costed.reduce((s, h) => s + h.worth, 0), costed.reduce((s, h) => s + Number(h.cost), 0));
+    return { ...a, owner: ownerOf(a), holdings, value, change: before != null ? value - before : null, cost: p.cost || null, worthCosted: p.worth, pl: p.pl, rate: p.rate };
   });
   const sum = (ids) => accounts.filter((a) => !ids || ids.has(a.id)).reduce((s, a) => s + a.value, 0);
   return { accounts, sum, total: sum(), asOf: last || data.asOf || '', since: data.asOf || days[0] || '', fx: data.fx || null };

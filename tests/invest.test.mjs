@@ -1,7 +1,7 @@
 // 투자 평가액, with made-up holdings only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readBody, holdingValue, investSummary, investAt, countedIds } from '../js/invest.js';
+import { readBody, holdingValue, investSummary, investAt, countedIds, profit, profitOf } from '../js/invest.js';
 import { netSeries } from '../js/networth.js';
 
 const data = {
@@ -68,4 +68,22 @@ test('net worth adds the investment value from the month it starts', () => {
   assert.deepEqual(pts.map((p) => p.net), [1000, 2501000, 2626000]);
   assert.equal(pts[2].invest, 2625000);
   assert.deepEqual(netSeries(tx, assets, '2026-12-23', 3).map((p) => p.net), [1000, 1000, 1000]);
+});
+
+test('수익률 against 매입금액, leaving cash without a 매입금액 out', () => {
+  const d = { accounts: [{ id: 'x', name: '샘플' }, { id: 'y', name: '샘플2', owner: 'daughter' }], holdings: [
+    { acc: 'x', name: 'A', type: 'stock', code: '000001', qty: 10, price: 1500, cost: 10000 },
+    { acc: 'x', name: '현금', type: 'cash', value: 5000 },
+    { acc: 'y', name: 'B', type: 'stock', code: '000002', qty: 1, price: 800, cost: 1000 },
+  ] };
+  const s = investSummary(d);
+  assert.equal(s.accounts[0].holdings[0].pl, 5000);
+  assert.equal(s.accounts[0].holdings[0].rate, 50);
+  assert.equal(s.accounts[0].holdings[1].rate, null);
+  assert.equal(s.accounts[0].rate, 50);
+  assert.equal(s.accounts[0].value, 20000);
+  const all = profitOf(s.accounts);
+  assert.equal(all.pl, 4800);
+  assert.equal(Math.round(all.rate * 100) / 100, 43.64);
+  assert.deepEqual(profit(100, 0), { worth: 100, cost: 0, pl: null, rate: null });
 });

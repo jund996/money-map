@@ -4,7 +4,7 @@ import { state, derived, isCardGroup } from '../store.js';
 import { won, parseAmount, todayYmd } from '../util.js';
 import { assetTotals, effects, cardBill } from '../calc.js';
 import { netSeries } from '../networth.js';
-import { investSummary, countedIds, OWNER } from '../invest.js';
+import { investSummary, countedIds, profitOf, OWNER } from '../invest.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { rowHtml } from './common.js';
 import { openEntry } from './entry.js';
@@ -70,8 +70,8 @@ export function eok(v) {
 }
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '-' : ''}${eok(Math.abs(v))}`;
 
-// The daughter's accounts are shown on their own and left out of totals unless this is switched on.
-const withDaughter = () => state.settings.investDaughter === true;
+// The daughter's accounts are shown on their own and never counted in the 자산 total or net worth.
+const withDaughter = () => false;
 function series(n = 12) { return netSeries(state.tx, state.assets, todayYmd(), n, state.invest, withDaughter()); }
 
 /** Month-end net worth as a line: values in 만원 at the first, last, highest and lowest points. */
@@ -159,6 +159,10 @@ function investNote() {
   return inv?.since ? ` 투자 평가액은 ${md(inv.since)}부터 더해요.` : '';
 }
 
+const pct = (r) => (r == null ? '' : `${r > 0 ? '+' : ''}${r.toFixed(2)}%`);
+const toneOf = (v) => (v > 0 ? 'inc' : v < 0 ? 'exp' : 'mut');
+/** "+1,234만 (+12.34%)" for 평가손익 and 수익률. */
+const plText = (pl, rate) => (pl == null ? '' : `${pl > 0 ? '+' : pl < 0 ? '-' : ''}${eok(Math.abs(pl))} (${pct(rate)})`);
 const chg = (v) => (v == null ? '' : `<div class="s num ${v > 0 ? 'inc' : v < 0 ? 'exp' : 'mut'}" style="font-size:11px">${v > 0 ? '+' : ''}${won(v)}</div>`);
 
 /** 투자: one block per owner (본인, 딸), each account with today's value and the change since the last priced day. */
@@ -169,15 +173,15 @@ function investCard(inv) {
   return owners.map((o) => {
     const list = inv.accounts.filter((a) => a.owner === o);
     const total = list.reduce((s, a) => s + a.value, 0);
-    const out = o !== 'me' && !withDaughter();
-    const foot = o === 'me' ? '' : `<div class="li" data-act="investDaughter"><div class="l"><div class="s">${out ? '자산 합계와 순자산에 넣지 않았어요 · 누르면 넣어요' : '자산 합계와 순자산에 넣었어요 · 누르면 빼요'}</div></div></div>`;
+    const p = profitOf(list);
+    const foot = o === 'me' ? '' : '<div class="li"><div class="l"><div class="s">자산 합계와 순자산에는 넣지 않아요.</div></div></div>';
     return `<div class="card asset-group invest-card"><div class="grp-head"><span>투자 · ${OWNER[o]} <span class="h3-note">${esc(when)}</span></span><span class="num">${won(total)}</span></div>
-    ${list.map((a) => `<div class="li" data-act="invest" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${a.holdings.length}개 상품${a.cost ? ` · 매입 ${eok(a.cost)}` : ''}</div></div>
-      <div class="r"><div class="num inc">${won(a.value)}</div>${chg(a.change)}</div></div>`).join('')}${foot}</div>`;
+    ${p.pl != null ? `<div class="li"><div class="l"><div class="s">매입 ${eok(p.cost)} · 평가손익</div></div><div class="r num ${toneOf(p.pl)}">${plText(p.pl, p.rate)}</div></div>` : ''}
+    ${list.map((a) => `<div class="li" data-act="invest" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${a.holdings.length}개 상품${a.rate != null ? ` · 수익률 <span class="${toneOf(a.pl)}">${pct(a.rate)}</span>` : ''}</div></div>
+      <div class="r"><div class="num">${won(a.value)}</div>${chg(a.change)}</div></div>`).join('')}${foot}</div>`;
   }).join('');
 }
 
-const KIND = { stock: '시세 자동', fund: '펀드', cash: '현금·예금', other: '기타' };
 
 /** One account's holdings: quantity, price, value and whether the price updates by itself. */
 function investSheet(id) {
@@ -186,18 +190,18 @@ function investSheet(id) {
   if (!a) return;
   sheet(a.name, (body) => {
     const rows = [...a.holdings].sort((x, y) => y.worth - x.worth);
-    const pl = a.cost ? a.value - a.cost : null;
     body.innerHTML = `<div class="sumstrip num">
-        <div><div class="k">평가액</div><div class="v inc">${won(a.value)}</div></div>
-        <div><div class="k">${a.cost ? '매입금액' : '전 거래일보다'}</div><div class="v">${a.cost ? won(a.cost) : a.change == null ? '-' : `${a.change > 0 ? '+' : ''}${won(a.change)}`}</div></div>
-        <div><div class="k">${pl != null ? '손익' : '상품 수'}</div><div class="v ${pl > 0 ? 'inc' : pl < 0 ? 'exp' : ''}">${pl != null ? `${pl > 0 ? '+' : ''}${won(pl)}` : rows.length}</div></div></div>
+        <div><div class="k">평가액</div><div class="v">${won(a.value)}</div></div>
+        <div><div class="k">평가손익</div><div class="v ${toneOf(a.pl)}">${a.pl == null ? '-' : `${a.pl > 0 ? '+' : ''}${won(a.pl)}`}</div></div>
+        <div><div class="k">수익률</div><div class="v ${toneOf(a.pl)}">${a.rate == null ? '-' : pct(a.rate)}</div></div></div>
       <div class="card">${rows.map((h) => {
         const usd = (v) => `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         const detail = h.type === 'stock' && h.qty && h.currency === 'USD' ? `${h.qty.toLocaleString('ko-KR')}주 × ${usd(h.price)}` : h.type === 'stock' && h.qty ? `${h.qty.toLocaleString('ko-KR')}주 × ${won(h.price)}원` : h.type === 'fund' && h.qty && h.nav ? `${h.qty.toLocaleString('ko-KR')}좌 · 기준가 ${h.nav.toLocaleString('ko-KR')}` : '';
         const when = h.priceDate ? `${md(h.priceDate)} 기준` : '';
-        return `<div class="li"><div class="l">${esc(h.name)}<div class="s">${esc([detail, KIND[h.type] || '', when].filter(Boolean).join(' · '))}</div></div><div class="r num">${won(h.worth)}</div></div>`;
+        const plLine = h.pl == null ? '' : `<div class="s num ${toneOf(h.pl)}" style="font-size:11px">${h.pl > 0 ? '+' : ''}${won(h.pl)} (${pct(h.rate)})</div>`;
+        return `<div class="li"><div class="l">${esc(h.name)}<div class="s">${esc([detail, h.cost ? `매입 ${won(h.cost)}` : '', when].filter(Boolean).join(' · '))}</div></div><div class="r"><div class="num">${won(h.worth)}</div>${plLine}</div></div>`;
       }).join('')}</div>
-      <div class="form"><p class="note">ETF·주식은 평일 오후 4시 40분마다 가장 최근 종가로 평가액이 바뀌어요. 미국 주식은 그때 환율로 원화로 바꿔요.${a.holdings.some((h) => h.currency === 'USD') && inv.fx?.USD ? ` 지금 환율은 1달러 ${won(inv.fx.USD)}원이에요.` : ''} 펀드와 현금·예금은 마지막으로 받은 계좌현황 금액 그대로예요. 수량은 계좌현황을 받은 날 기준이에요.</p></div>`;
+      <div class="form"><p class="note">ETF·주식은 평일 오후 4시 40분마다 가장 최근 종가로 평가액이 바뀌어요. 미국 주식은 그때 환율로 원화로 바꿔요.${a.holdings.some((h) => h.currency === 'USD') && inv.fx?.USD ? ` 지금 환율은 1달러 ${won(inv.fx.USD)}원이에요.` : ''} 수익률은 매입금액 대비이고, 매입금액이 없는 현금은 빼고 셌어요. 펀드와 현금·예금은 마지막으로 받은 계좌현황 금액 그대로예요. 수량은 계좌현황을 받은 날 기준이에요.</p></div>`;
   }, { full: true });
 }
 
@@ -368,11 +372,6 @@ export function editAsset(a = null) {
 const actions = {
   netDetail: () => netDetail(),
   invest: (t) => investSheet(t.dataset.id),
-  investDaughter: async () => {
-    const on = !withDaughter();
-    await store.saveSettings({ investDaughter: on });
-    toast(on ? '딸 계좌를 자산 합계와 순자산에 넣었어요' : '딸 계좌를 자산 합계와 순자산에서 뺐어요');
-  },
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },
