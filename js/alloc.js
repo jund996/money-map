@@ -57,6 +57,7 @@ export function allocation(holdings, balances = []) {
   };
   const mixed = new Map();
   for (const h of holdings) {
+    if (h.elsewhere) continue; // counted in the app's own bank account
     const { parts, note } = splitOf(h);
     for (const [k, r] of Object.entries(parts)) add(k, h.name, Math.round((h.worth || 0) * r));
     if (note) mixed.set(h.name, note);

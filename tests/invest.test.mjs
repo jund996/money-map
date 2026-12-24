@@ -107,3 +107,14 @@ test('an account with 원금 shows 수익률 against it, holdings stay against �
   assert.equal(b.pl, 5000);
   assert.equal(profitOf(s.accounts).cost, 110000);
 });
+
+test('cash kept in an app bank account is shown but not added; 수익률 still uses all of it', () => {
+  const d = {
+    accounts: [{ id: 'c', name: '샘플 CMA', principal: 200, cashInApp: true, linkedName: '샘플통장' }],
+    holdings: [{ acc: 'c', name: '샘플주', code: '000001', type: 'stock', qty: 1, price: 100 }, { acc: 'c', name: 'RP', type: 'cash', value: 50 }],
+  };
+  const s = investSummary(d);
+  assert.equal(s.accounts[0].value, 100);
+  assert.equal(s.accounts[0].pl, -50);
+  assert.equal(s.total, 100);
+});

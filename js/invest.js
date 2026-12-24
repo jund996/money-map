@@ -47,8 +47,11 @@ export function investSummary(data) {
   const days = Object.keys(hist).sort();
   const last = days[days.length - 1], prev = days[days.length - 2];
   const accounts = (data.accounts || []).map((a) => {
-    const holdings = data.holdings.filter((h) => h.acc === a.id).map((h) => ({ ...h, worth: holdingValue(h, data.fx) }));
-    const value = holdings.reduce((s, h) => s + h.worth, 0);
+    // An account whose cash is a bank account in this app too (cashInApp): its cash rows are shown but not added,
+    // so the money is counted once, in that bank account.
+    const holdings = data.holdings.filter((h) => h.acc === a.id).map((h) => ({ ...h, worth: holdingValue(h, data.fx), elsewhere: !!a.cashInApp && h.type === 'cash' }));
+    const fullValue = holdings.reduce((s, h) => s + h.worth, 0);
+    const value = holdings.reduce((s, h) => s + (h.elsewhere ? 0 : h.worth), 0);
     const before = prev != null ? hist[prev]?.[a.id] : null;
     for (const h of holdings) Object.assign(h, profit(h.worth, Number(h.cost) || 0));
     // 수익률 against 매입금액: only holdings with a 매입금액 count, so cash does not dilute it.
@@ -56,7 +59,7 @@ export function investSummary(data) {
     let p = profit(costed.reduce((s, h) => s + h.worth, 0), costed.reduce((s, h) => s + Number(h.cost), 0));
     // With the account's 원금 (what was paid in, as the brokerage counts it) the 수익률 matches the brokerage's own screen.
     const principal = Number(a.principal) > 0 ? Number(a.principal) : 0;
-    if (principal) p = profit(value, principal);
+    if (principal) p = profit(fullValue, principal);
     return { ...a, owner: ownerOf(a), holdings, value, change: before != null ? value - before : null, basis: principal ? 'principal' : 'cost', cost: p.cost || null, worthCosted: p.worth, pl: p.pl, rate: p.rate };
   });
   const sum = (ids) => accounts.filter((a) => !ids || ids.has(a.id)).reduce((s, a) => s + a.value, 0);

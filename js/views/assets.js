@@ -34,7 +34,7 @@ export function render(ui) {
     body += `<div class="card asset-group"><div class="grp-head"><span>${esc(g.name)}</span><span class="num ${sum < 0 ? 'exp' : ''}">${won(sum)}</span></div>
       ${items.map((a) => {
         const v = balances.get(a.id) || 0;
-        const sub = subLine(a);
+        const sub = subLine(a, linkedTo(a.name));
         return `<div class="li" data-act="asset" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>
           <div class="r num ${v < 0 ? 'exp' : v > 0 ? 'inc' : 'mut'}">${won(v)}</div></div>`;
       }).join('')}</div>`;
@@ -216,7 +216,7 @@ function investBlocks(inv) {
     const foot = o === 'me' ? '' : '<div class="li"><div class="l"><div class="s">자산 합계와 순자산에는 넣지 않아요.</div></div></div>';
     return `<div class="card asset-group invest-card"><div class="grp-head"><span>투자 · ${OWNER[o]} <span class="h3-note">${esc(when)}</span></span><span class="num">${won(total)}</span></div>
     ${p.pl != null ? `<div class="li"><div class="l"><div class="s">${list.every((a) => a.basis === 'principal') ? '원금' : list.some((a) => a.basis === 'principal') ? '원금·매입' : '매입'} ${eok(p.cost)} · 평가손익</div></div><div class="r num ${toneOf(p.pl)}">${plText(p.pl, p.rate)}</div></div>` : ''}
-    ${list.map((a) => `<div class="li" data-act="invest" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${a.holdings.length}개 상품${a.rate != null ? ` · ${a.basis === "principal" ? "원금 대비 " : ""}수익률 <span class="${toneOf(a.pl)}">${pct(a.rate)}</span>` : ''}</div></div>
+    ${list.map((a) => `<div class="li" data-act="invest" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${a.linkedName ? `${esc(wa(a.linkedName))} 같은 계좌 · ` : ''}${a.holdings.length}개 상품${a.rate != null ? ` · ${a.basis === "principal" ? "원금 대비 " : ""}수익률 <span class="${toneOf(a.pl)}">${pct(a.rate)}</span>` : ''}</div></div>
       <div class="r"><div class="num">${won(a.value)}</div>${chg(a.change)}</div></div>`).join('')}${foot}</div>`;
   }).join('');
 }
@@ -239,7 +239,7 @@ function investSheet(id) {
         const detail = h.type === 'stock' && h.qty && h.currency === 'USD' ? `${h.qty.toLocaleString('ko-KR')}주 × ${usd(h.price)}` : h.type === 'stock' && h.qty ? `${h.qty.toLocaleString('ko-KR')}주 × ${won(h.price)}원` : h.type === 'fund' && h.qty && h.nav ? `${h.qty.toLocaleString('ko-KR')}좌 · 기준가 ${h.nav.toLocaleString('ko-KR')}` : '';
         const when = h.priceDate ? `${md(h.priceDate)} 기준` : '';
         const plLine = h.pl == null ? '' : `<div class="s num ${toneOf(h.pl)}" style="font-size:11px">${h.pl > 0 ? '+' : ''}${won(h.pl)} (${pct(h.rate)})</div>`;
-        return `<div class="li"><div class="l">${esc(h.name)}<div class="s">${esc([detail, h.cost ? `매입 ${won(h.cost)}` : '', when].filter(Boolean).join(' · '))}</div></div><div class="r"><div class="num">${won(h.worth)}</div>${plLine}</div></div>`;
+        return `<div class="li"><div class="l">${esc(h.name)}<div class="s">${esc([detail, h.cost ? `매입 ${won(h.cost)}` : '', when, h.elsewhere ? `${a.linkedName || '앱의 통장'} 잔액으로 세요` : ''].filter(Boolean).join(' · '))}</div></div><div class="r"><div class="num">${won(h.worth)}</div>${plLine}</div></div>`;
       }).join('')}</div>
       <div class="form"><p class="note">ETF·주식은 평일 오후 4시 40분마다 가장 최근 종가로 평가액이 바뀌어요. 미국 주식은 그때 환율로 원화로 바꿔요.${a.holdings.some((h) => h.currency === 'USD') && inv.fx?.USD ? ` 지금 환율은 1달러 ${won(inv.fx.USD)}원이에요.` : ''}${a.basis === 'principal' ? ' 계좌 수익률은 넣은 원금 대비라서 팔아서 남긴 이익과 배당도 들어가요. 종목 수익률은 매입금액 대비예요.' : ' 수익률은 매입금액 대비이고, 매입금액이 없는 현금은 빼고 셌어요.'} 펀드와 현금·예금은 마지막으로 받은 계좌현황 금액 그대로예요. 수량은 계좌현황을 받은 날 기준이에요.</p></div>`;
   }, { full: true });
@@ -511,4 +511,18 @@ function divSheet() {
     };
     draw();
   }, { full: true });
+}
+
+/** "미래에셋 종합 CMA와 같은 계좌" on a bank account that an investment account's cash also lives in. */
+function linkedTo(name) {
+  const a = (state.invest?.accounts || []).find((x) => x.cashInApp && x.linkedName && x.linkedName === name);
+  return a ? `투자의 ${wa(a.name + ' 계좌')} 같은 계좌 · 현금은 여기서 세요` : '';
+}
+
+/** The name with 와 or 과, by whether it ends in a final consonant (Latin letters read as their Korean names mostly end in a vowel). */
+function wa(name) {
+  const c = String(name).trim().slice(-1);
+  const code = c.charCodeAt(0) - 0xac00;
+  const batchim = code >= 0 && code < 11172 ? code % 28 !== 0 : /[LMNR]$/i.test(c);
+  return `${name}${batchim ? '과' : '와'}`;
 }
