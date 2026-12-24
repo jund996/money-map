@@ -215,44 +215,6 @@ export async function deleteItem(store, id) {
   changed();
 }
 
-/**
- * Deletes an asset for good. mode 'all': its entries go too. mode 'keep': entries stay, with the asset's place left empty
- * (income and spending totals stay the same; a transfer keeps only its other side).
- * Repeating items and card links that point at it are cleared either way.
- */
-export async function deleteAsset(id, mode) {
-  const touches = (e) => e.assetId === id || e.toAssetId === id;
-  if (mode === 'all') {
-    const ids = new Set(state.tx.filter(touches).map((e) => e.id));
-    // Balance fixes made from those entries' notifications go with them.
-    for (const e of state.tx) if (e.auto === 'sms' && ids.has(e.fromId)) ids.add(e.id);
-    for (const x of ids) await db.del('tx', x);
-    state.tx = state.tx.filter((e) => !ids.has(e.id));
-  } else {
-    for (const e of state.tx.filter(touches)) {
-      const out = { ...e, updatedAt: Date.now() };
-      if (out.assetId === id) out.assetId = null;
-      if (out.toAssetId === id) out.toAssetId = null;
-      await db.put('tx', out);
-      upsert(state.tx, out);
-    }
-  }
-  for (const r of state.recurring.filter((r) => r.assetId === id || r.toAssetId === id)) {
-    const out = { ...r, assetId: r.assetId === id ? null : r.assetId, toAssetId: r.toAssetId === id ? null : r.toAssetId };
-    await db.put('recurring', out);
-    upsert(state.recurring, out);
-  }
-  for (const a of state.assets.filter((a) => a.card?.linkedAssetId === id)) {
-    const out = { ...a, card: { ...a.card, linkedAssetId: '' } };
-    await db.put('assets', out);
-    upsert(state.assets, out);
-  }
-  await db.del('assets', id);
-  state.assets = state.assets.filter((a) => a.id !== id);
-  if (state.settings.lastAssetId === id) await saveSettings({ lastAssetId: null });
-  changed();
-}
-
 export async function saveOrder(store, ids) {
   const items = ids.map((id, i) => ({ ...state[store].find((x) => x.id === id), order: i + 1 }));
   await db.putMany(store, items);
