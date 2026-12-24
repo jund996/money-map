@@ -515,7 +515,8 @@ function divSheet() {
 
 /** "미래에셋 종합 CMA와 같은 계좌" on a bank account that an investment account's cash also lives in. */
 function linkedTo(name) {
-  const a = (state.invest?.accounts || []).find((x) => x.cashInApp && x.linkedName && x.linkedName === name);
+  const sq = (x) => String(x || '').replace(/\s/g, '');
+  const a = (state.invest?.accounts || []).find((x) => x.cashInApp && x.linkedName && sq(x.linkedName) === sq(name));
   return a ? `투자의 ${wa(a.name + ' 계좌')} 같은 계좌 · 현금은 여기서 세요` : '';
 }
 

@@ -12,6 +12,7 @@ import { toggleReal, realList } from './views/real.js';
 import * as ledger from './views/ledger.js';
 import { inboxConf, fetchInbox, closeIssues } from './inbox.js';
 import { investCached, fetchInvest } from './invest.js';
+import { planInvestCash } from './investcash.js';
 import * as stats from './views/stats.js';
 import * as budget from './views/budget.js';
 import * as assets from './views/assets.js';
@@ -166,13 +167,26 @@ async function checkInvest() {
   investAt0 = Date.now();
   try {
     const data = await fetchInvest(conf);
-    if (JSON.stringify(data) === JSON.stringify(state.invest)) return;
+    const same = JSON.stringify(data) === JSON.stringify(state.invest);
     state.invest = data;
-    if (ui.tab === 'assets' && !document.querySelector('.sheet-bg')) render();
+    const moved = await syncInvestCash();
+    if (same && !moved) return;
+    if ((ui.tab === 'assets' || moved) && !document.querySelector('.sheet-bg')) render();
   } catch { /* offline or no access: keep the copy on this phone */ }
 }
 // After a pick on the 자산 tab the inbox job takes about a minute; look again then.
 window.addEventListener('money-invest-refresh', () => setTimeout(() => { investAt0 = 0; checkInvest(); }, 70000));
+// An investment account whose cash is a bank account here: keep that bank account in step with the trades.
+async function syncInvestCash() {
+  if (!state.invest) return false;
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const { save, settings } = planInvestCash(state.tx, state.assets, state.invest, state.settings.investCash || {}, { date: todayYmd(), time: `${p(d.getHours())}:${p(d.getMinutes())}` });
+  for (const e of save) await store.saveTx(e);
+  if (settings) await store.saveSettings({ investCash: settings });
+  if (save.length) toast(save.some((e) => String(e.ref).startsWith('fix:')) ? '투자 계좌와 같은 통장의 잔액을 실제 현금에 맞췄어요' : '주식 체결만큼 통장 잔액을 바꿨어요', 3000);
+  return save.length > 0;
+}
 window.addEventListener('online', () => checkInbox());
 window.addEventListener('focus', () => checkInbox());
 window.addEventListener('pageshow', () => checkInbox());
