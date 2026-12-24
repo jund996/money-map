@@ -5,6 +5,8 @@ import { won, parseAmount, todayYmd } from '../util.js';
 import { assetTotals, effects, cardBill } from '../calc.js';
 import { netSeries } from '../networth.js';
 import { investSummary, countedIds, profitOf, OWNER } from '../invest.js';
+import { allocation, leanNote } from '../alloc.js';
+import { isCardGroup as cardGroup } from '../store.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { inboxConf, sendPick } from '../inbox.js';
 import { rowHtml } from './common.js';
@@ -46,6 +48,7 @@ export function render(ui) {
     </div>
     ${netCard()}
     ${investCard(inv)}
+    ${allocCard(inv)}
     ${body}
     ${hidden || archived ? '<div class="form">' : ''}
     ${hidden ? `<button class="btn ghost" data-act="toggleHidden">${ui.showHidden ? '숨긴 자산 가리기' : `숨긴 자산 ${hidden}개 보기`}</button>` : ''}
@@ -408,9 +411,67 @@ const actions = {
   netDetail: () => netDetail(),
   invest: (t) => investSheet(t.dataset.id),
   pendingTrades: () => pendingSheet(),
+  alloc: () => allocSheet(),
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },
   toggleHidden: (t, ui) => { ui.showHidden = !ui.showHidden; ui.rerender(); },
   pickHidden: () => pickHidden(),
 };
+
+// ---- 자산 배분 ----
+// Investment-like names among the app's own assets: those are not cash, and the investment data already counts its accounts.
+const INVEST_NAME = /(증권|주식|펀드|ETF|연금|IRP|퇴직|ISA|코인|가상자산|투자)/i;
+
+/** One's own money by kind: the investment holdings (본인 only), and with withBank the app's own positive balances as 현금·예금. */
+function myAllocation(inv, withBank) {
+  const mine = countedIds(state.invest, false);
+  const holdings = inv ? inv.accounts.filter((a) => mine.has(a.id)).flatMap((a) => a.holdings) : [];
+  const bank = [];
+  if (withBank) {
+    const { balances, groupById } = derived();
+    for (const a of state.assets) {
+      if (a.status === 'archived' || a.includeInTotal === false || cardGroup(groupById.get(a.groupId)) || INVEST_NAME.test(a.name || '')) continue;
+      const v = balances.get(a.id) || 0;
+      if (v > 0) bank.push({ name: a.name, amount: v });
+    }
+  }
+  return allocation(holdings, bank);
+}
+const allocBank = () => state.settings.allocBank !== false;
+
+function allocBar(a) {
+  return `<div class="al-bar">${a.kinds.filter((k) => k.amount > 0).map((k) => `<i class="al-${k.id}" style="width:${(k.share * 100).toFixed(2)}%"></i>`).join('')}</div>`;
+}
+const pct0 = (r) => `${(r * 100).toFixed(r > 0 && r < 0.1 ? 1 : 0)}%`;
+
+function allocCard(inv) {
+  const a = myAllocation(inv, allocBank());
+  if (!a.total || !inv) return '';
+  const lean = leanNote(a);
+  return `<div class="card asset-group" data-act="alloc"><div class="grp-head"><span>자산 배분 · 본인 <span class="h3-note">${allocBank() ? '예금 포함' : '투자만'}</span></span><span class="r">›</span></div>
+    <div style="padding:2px 12px 10px">${allocBar(a)}
+    <div class="al-legend">${a.kinds.filter((k) => k.amount > 0).map((k) => `<span><b class="al-dot al-${k.id}"></b>${k.name} ${pct0(k.share)}</span>`).join('')}</div>
+    ${lean ? `<div class="s" style="margin-top:6px">${esc(lean)}</div>` : ''}</div></div>`;
+}
+
+function allocSheet() {
+  sheet('자산 배분 · 본인', (body) => {
+    const draw = () => {
+      const inv = investSummary(state.invest);
+      const a = myAllocation(inv, allocBank());
+      body.innerHTML = `<div class="card"><label class="li"><div class="l">은행 예금도 현금으로 넣기<div class="s">끄면 투자 계좌만 나눠 봐요.</div></div><input type="checkbox" data-k="bank" ${allocBank() ? 'checked' : ''} style="width:20px;height:20px;margin:0"></label></div>
+        <div class="card" style="padding:10px 12px">${allocBar(a)}<div class="s num" style="margin-top:6px">합계 ${won(a.total)}원</div></div>
+        ${a.kinds.filter((k) => k.amount > 0).map((k) => `<div class="card"><div class="grp-head"><span><b class="al-dot al-${k.id}"></b>${k.name} ${pct0(k.share)}</span><span class="num">${won(k.amount)}</span></div>
+          ${k.items.slice(0, 8).map((i) => `<div class="li"><div class="l">${esc(i.name)}</div><div class="r num">${won(i.amount)}</div></div>`).join('')}
+          ${k.items.length > 8 ? `<div class="li"><div class="l"><div class="s">그 밖에 ${k.items.length - 8}개</div></div></div>` : ''}</div>`).join('')}
+        <div class="form"><p class="note">본인 계좌만 셌고 딸 계좌는 뺐어요. 대출과 카드값은 넣지 않았어요.${allocBank() ? ' 이 앱의 자산 중 이름에 증권·연금·펀드 같은 말이 있는 건 투자 데이터와 겹칠 수 있어서 뺐어요.' : ''}
+        섞인 상품은 이렇게 나눴어요: ${a.mixed.length ? a.mixed.map((m) => `${esc(m.name)}(${esc(m.note)})`).join(', ') : '없음'}. 채권혼합 ETF의 주식 부분은 이름에 미국·나스닥·S&P가 있으면 미국주식, TRF는 선진국 주식이라 기타 해외주식으로 셌어요. 미국 달러 단기채권은 채권이에요.</p></div>`;
+      body.querySelector('[data-k="bank"]').addEventListener('change', async (ev) => {
+        await store.saveSettings({ allocBank: ev.target.checked });
+        draw();
+      });
+    };
+    draw();
+  }, { full: true });
+}
