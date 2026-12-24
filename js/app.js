@@ -11,6 +11,7 @@ import { pickMonthHtml } from './views/common.js';
 import { toggleReal, realList } from './views/real.js';
 import * as ledger from './views/ledger.js';
 import { inboxConf, fetchInbox, closeIssues } from './inbox.js';
+import { investCached, fetchInvest } from './invest.js';
 import * as stats from './views/stats.js';
 import * as budget from './views/budget.js';
 import * as assets from './views/assets.js';
@@ -109,17 +110,20 @@ async function start() {
     return;
   }
   setToday();
+  state.invest = investCached();
   ui.smsPrompt = !!state.settings.smsShortcut && !inboxConf();
   render();
   openFromLink();
   window.addEventListener('hashchange', openFromLink);
   requestPersist().catch(() => {});
   checkInbox();
+  checkInvest();
   // When the app comes back after midnight or after days away, catch up repeat items and today's month.
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible') return;
     if (state.settings.smsShortcut && !inboxConf() && !ui.smsPrompt) { ui.smsPrompt = true; if (ui.tab === 'ledger') render(); }
     checkInbox();
+    checkInvest();
     const n = await store.runRecurring();
     if (n) store.touch();
   });
@@ -153,6 +157,19 @@ async function checkInbox() {
   } finally {
     inboxBusy = false;
   }
+}
+// 투자 평가액: prices change once a day, so a look every 10 minutes at most is plenty.
+let investAt0 = 0;
+async function checkInvest() {
+  const conf = inboxConf();
+  if (!conf || !navigator.onLine || Date.now() - investAt0 < 600000) return;
+  investAt0 = Date.now();
+  try {
+    const data = await fetchInvest(conf);
+    if (JSON.stringify(data) === JSON.stringify(state.invest)) return;
+    state.invest = data;
+    if (ui.tab === 'assets' && !document.querySelector('.sheet-bg')) render();
+  } catch { /* offline or no access: keep the copy on this phone */ }
 }
 window.addEventListener('online', () => checkInbox());
 window.addEventListener('focus', () => checkInbox());

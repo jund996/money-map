@@ -1,0 +1,68 @@
+// 투자 평가액: holdings and daily prices kept in one closed issue of the private notification inbox
+// (label "money-invest"). A GitHub Action there refreshes the prices every weekday evening.
+// The app only reads it. A copy stays on this phone so the 자산 tab works offline.
+// Nothing about the holdings is ever written to the public app repository or into backups.
+
+const LABEL = 'money-invest';
+const KEY = 'moneyInvest';
+
+export function readBody(body) {
+  const m = String(body || '').match(/```json\s*([\s\S]*?)```/);
+  if (!m) return null;
+  try { const d = JSON.parse(m[1]); return d && Array.isArray(d.holdings) ? d : null; } catch { return null; }
+}
+
+/** What one holding is worth: stocks and ETFs by quantity × price, funds by 좌수 × 기준가 / 1000, the rest by value. */
+export function holdingValue(h) {
+  if (h.type === 'stock' && Number(h.qty) > 0 && Number(h.price) > 0) return Math.round(h.qty * h.price);
+  if (h.type === 'fund' && Number(h.qty) > 0 && Number(h.nav) > 0) return Math.round(h.qty * h.nav / 1000);
+  return Math.round(Number(h.value) || 0);
+}
+
+/** Each account with its holdings, today's value, and the change since the last earlier day on record. */
+export function investSummary(data) {
+  if (!data) return null;
+  const hist = data.history || {};
+  const days = Object.keys(hist).sort();
+  const last = days[days.length - 1], prev = days[days.length - 2];
+  const accounts = (data.accounts || []).map((a) => {
+    const holdings = data.holdings.filter((h) => h.acc === a.id).map((h) => ({ ...h, worth: holdingValue(h) }));
+    const value = holdings.reduce((s, h) => s + h.worth, 0);
+    const before = prev != null ? hist[prev]?.[a.id] : null;
+    return { ...a, holdings, value, change: before != null ? value - before : null, cost: Number(a.cost) || null };
+  });
+  const total = accounts.reduce((s, a) => s + a.value, 0);
+  const beforeTotal = prev ? Object.values(hist[prev] || {}).reduce((s, v) => s + v, 0) : null;
+  return { accounts, total, change: beforeTotal != null ? total - beforeTotal : null, asOf: last || data.asOf || '', since: data.asOf || days[0] || '', pricedAt: data.pricedAt || '' };
+}
+
+/**
+ * Investment value at a date: the last recorded day on or before it.
+ * Before the first record nothing is counted, so earlier months stay as they were.
+ */
+export function investAt(data, date) {
+  if (!data) return 0;
+  const hist = data.history || {};
+  let best = null;
+  for (const k of Object.keys(hist)) if (k <= date && (!best || k > best)) best = k;
+  if (!best) return 0;
+  return Object.values(hist[best]).reduce((s, v) => s + (Number(v) || 0), 0);
+}
+
+export function investCached() {
+  try { return readBody(JSON.parse(localStorage.getItem(KEY) || 'null')?.body); } catch { return null; }
+}
+
+/** Reads the investment issue with the inbox token. Returns the data, or null when there is none. */
+export async function fetchInvest(conf) {
+  const res = await fetch(`https://api.github.com/repos/${conf.repo}/issues?labels=${LABEL}&state=all&per_page=1`, {
+    headers: { Authorization: `Bearer ${conf.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+    cache: 'no-store',
+  });
+  if (!res.ok) return investCached();
+  const issue = (await res.json())[0];
+  if (!issue) { localStorage.removeItem(KEY); return null; }
+  const data = readBody(issue.body);
+  if (data) localStorage.setItem(KEY, JSON.stringify({ body: issue.body, at: Date.now() }));
+  return data;
+}

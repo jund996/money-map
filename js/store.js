@@ -21,6 +21,8 @@ export const DEFAULT_SETTINGS = {
 export const state = {
   tx: [], assets: [], groups: [], categories: [], tags: [], recurring: [], budgets: [],
   settings: { ...DEFAULT_SETTINGS },
+  // 투자 평가액 read from the private inbox (invest.js). Not part of backups.
+  invest: null,
   loaded: false,
 };
 

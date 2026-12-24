@@ -4,6 +4,7 @@ import { state, derived, isCardGroup } from '../store.js';
 import { won, parseAmount, todayYmd } from '../util.js';
 import { assetTotals, effects, cardBill } from '../calc.js';
 import { netSeries } from '../networth.js';
+import { investSummary } from '../invest.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { rowHtml } from './common.js';
 import { openEntry } from './entry.js';
@@ -11,6 +12,9 @@ import { openEntry } from './entry.js';
 export function render(ui) {
   const { balances, groupById } = derived();
   const t = assetTotals(state.assets, balances);
+  // 투자 평가액 counts as an asset, the same way the 순자산 추이 card counts it.
+  const inv = investSummary(state.invest);
+  if (inv) { t.assets += inv.total; t.net += inv.total; }
   const groups = [...state.groups].sort((a, b) => a.order - b.order);
   // Assets set to "숨기기" stay out of this list until "숨긴 자산 보기" is on. Totals still count them.
   const show = (a) => a.status === 'archived' ? ui.showArchived : a.status !== 'hidden' || ui.showHidden;
@@ -40,6 +44,7 @@ export function render(ui) {
       <div><div class="k">합계</div><div class="v">${won(t.net)}</div></div>
     </div>
     ${netCard()}
+    ${investCard(inv)}
     ${body}
     ${hidden || archived ? '<div class="form">' : ''}
     ${hidden ? `<button class="btn ghost" data-act="toggleHidden">${ui.showHidden ? '숨긴 자산 가리기' : `숨긴 자산 ${hidden}개 보기`}</button>` : ''}
@@ -65,7 +70,7 @@ export function eok(v) {
 }
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '-' : ''}${eok(Math.abs(v))}`;
 
-function series(n = 12) { return netSeries(state.tx, state.assets, todayYmd(), n); }
+function series(n = 12) { return netSeries(state.tx, state.assets, todayYmd(), n, state.invest); }
 
 /** Month-end net worth as a line: values in 만원 at the first, last, highest and lowest points. */
 function netChart(pts) {
@@ -107,7 +112,7 @@ function netCard() {
       <div><small>지금 순자산</small><b class="num">${eok(last.net)}</b></div>
       <div><small>지난달 말보다</small><b class="num ${cls(dm)}">${signed(dm)}</b></div>
       <div><small>${Number(first.key.slice(5))}월 말보다</small><b class="num ${cls(dy)}">${signed(dy)}</b></div></div>
-    <div class="s net-sync">${sync ? '은행 알림에 잔액이 오면 그 계좌 잔액을 알림대로 맞춰요.' : '알림 잔액 맞추기가 꺼져 있어요.'}</div></div>`;
+    <div class="s net-sync">${sync ? '은행 알림에 잔액이 오면 그 계좌 잔액을 알림대로 맞춰요.' : '알림 잔액 맞추기가 꺼져 있어요.'}${investNote()}</div></div>`;
 }
 
 /** The detail sheet: 24 month-ends with changes, the notification balance switch and recent fixes. */
@@ -131,7 +136,7 @@ function netDetail() {
         <div class="card"><h3>월말 순자산 <span class="h3-note">최근 ${rows.length}달</span></h3>
           ${rows.map((r, i) => `<div class="li"><div class="l">${r.key.slice(0, 4)}년 ${Number(r.key.slice(5))}월${i === 0 ? ' <span class="tag good">지금</span>' : ''}<div class="s">자산 ${eok(r.assets)} · 부채 ${eok(r.debts)}</div></div>
             <div class="r"><div class="num">${eok(r.net)}</div>${r.d == null ? '' : `<div class="s num ${r.d > 0 ? 'inc' : r.d < 0 ? 'exp' : 'mut'}" style="font-size:11px">${signed(r.d)}</div>`}</div></div>`).join('')}</div>
-        <div class="form"><p class="note">자산 탭 합계에 들어가는 자산만 셌어요. 숨긴 자산은 들어가고, 합계에서 뺀 자산과 삭제한 자산은 빠져요.</p></div>`;
+        <div class="form"><p class="note">자산 탭 합계에 들어가는 자산만 셌어요. 숨긴 자산은 들어가고, 합계에서 뺀 자산과 삭제한 자산은 빠져요.${investNote()}</p></div>`;
       // A fix opens its entry, where it can be changed or deleted like any 잔액 수정.
       body.querySelectorAll('[data-fix]').forEach((r) => r.onclick = () => { const e = state.tx.find((x) => x.id === r.dataset.fix); if (e) openEntry(e); });
       body.querySelector('[data-sync]').onchange = async (ev) => {
@@ -143,6 +148,46 @@ function netDetail() {
     draw();
     const obs = new MutationObserver(() => { if (!body.isConnected) { off(); obs.disconnect(); } });
     obs.observe(document.body, { childList: true });
+  }, { full: true });
+}
+
+/** One line on when the investment value starts counting, so the jump in that month reads right. */
+function investNote() {
+  const inv = investSummary(state.invest);
+  return inv?.since ? ` 투자 평가액은 ${md(inv.since)}부터 더해요.` : '';
+}
+
+const chg = (v) => (v == null ? '' : `<div class="s num ${v > 0 ? 'inc' : v < 0 ? 'exp' : 'mut'}" style="font-size:11px">${v > 0 ? '+' : ''}${won(v)}</div>`);
+
+/** 투자: each pension or brokerage account with today's value and the change since the last priced day. */
+function investCard(inv) {
+  if (!inv || !inv.accounts.length) return '';
+  const when = inv.asOf ? `${md(inv.asOf)} 종가 기준` : '';
+  return `<div class="card asset-group invest-card"><div class="grp-head"><span>투자 <span class="h3-note">${esc(when)}</span></span><span class="num">${won(inv.total)}</span></div>
+    ${inv.accounts.map((a) => `<div class="li" data-act="invest" data-id="${esc(a.id)}"><div class="l">${esc(a.name)}<div class="s">${a.holdings.length}개 상품${a.cost ? ` · 원금 ${eok(a.cost)}` : ''}</div></div>
+      <div class="r"><div class="num inc">${won(a.value)}</div>${chg(a.change)}</div></div>`).join('')}</div>`;
+}
+
+const KIND = { stock: '시세 자동', fund: '펀드', cash: '현금·예금', other: '기타' };
+
+/** One account's holdings: quantity, price, value and whether the price updates by itself. */
+function investSheet(id) {
+  const inv = investSummary(state.invest);
+  const a = inv?.accounts.find((x) => x.id === id);
+  if (!a) return;
+  sheet(a.name, (body) => {
+    const rows = [...a.holdings].sort((x, y) => y.worth - x.worth);
+    const pl = a.cost ? a.value - a.cost : null;
+    body.innerHTML = `<div class="sumstrip num">
+        <div><div class="k">평가액</div><div class="v inc">${won(a.value)}</div></div>
+        <div><div class="k">${a.cost ? '원금' : '전 거래일보다'}</div><div class="v">${a.cost ? won(a.cost) : a.change == null ? '-' : `${a.change > 0 ? '+' : ''}${won(a.change)}`}</div></div>
+        <div><div class="k">${pl != null ? '손익' : '상품 수'}</div><div class="v ${pl > 0 ? 'inc' : pl < 0 ? 'exp' : ''}">${pl != null ? `${pl > 0 ? '+' : ''}${won(pl)}` : rows.length}</div></div></div>
+      <div class="card">${rows.map((h) => {
+        const detail = h.type === 'stock' && h.qty ? `${h.qty.toLocaleString('ko-KR')}주 × ${won(h.price)}원` : h.type === 'fund' && h.qty && h.nav ? `${h.qty.toLocaleString('ko-KR')}좌 · 기준가 ${h.nav.toLocaleString('ko-KR')}` : '';
+        const when = h.priceDate ? `${md(h.priceDate)} 기준` : '';
+        return `<div class="li"><div class="l">${esc(h.name)}<div class="s">${esc([detail, KIND[h.type] || '', when].filter(Boolean).join(' · '))}</div></div><div class="r num">${won(h.worth)}</div></div>`;
+      }).join('')}</div>
+      <div class="form"><p class="note">ETF·주식은 평일 저녁마다 그날 종가로 평가액이 바뀌어요. 펀드와 현금·예금은 마지막으로 받은 계좌현황 금액 그대로예요. 수량은 계좌현황을 받은 날 기준이에요.</p></div>`;
   }, { full: true });
 }
 
@@ -312,6 +357,7 @@ export function editAsset(a = null) {
 
 const actions = {
   netDetail: () => netDetail(),
+  invest: (t) => investSheet(t.dataset.id),
   asset: (t) => assetSheet(t.dataset.id),
   newAsset: () => editAsset(null),
   toggleArchived: (t, ui) => { ui.showArchived = !ui.showArchived; ui.rerender(); },
