@@ -159,7 +159,7 @@ function simulate(inv, years) {
 const pctY = (r) => `${r >= 0 ? '+' : ''}${(r * 100).toFixed(1)}%`;
 
 function compareSvg(mc, total) {
-  const W = 360, H = 160, x0 = 30, x1 = 312, top = 14, bottom = 128;
+  const W = 360, H = 160, x0 = 30, x1 = 296, top = 14, bottom = 128;
   const Y0 = mc.years;
   const all = [...mc.hold.band, ...mc.rebal.band];
   let lo = Math.min(...all.map((b) => b.p10)), hi = Math.max(...all.map((b) => b.p90));
@@ -186,6 +186,18 @@ function cmpGrid(mc, total) {
   return `<div class="cmp-grid"><div class="cmp-col r"><div class="cmp-t">리밸런싱</div>${cell(mc.rebal)}</div><div class="cmp-col h"><div class="cmp-t">그대로</div>${cell(mc.hold)}</div></div>`;
 }
 
+/** One plain sentence on which way came out ahead, and where the other one does better. */
+function verdict(mc, total) {
+  const name = (r) => (r ? '리밸런싱' : '그대로 두기');
+  const medR = mc.rebal.median >= mc.hold.median;
+  const dm = Math.abs(mc.rebal.median - mc.hold.median) * total;
+  const dd = Math.round(Math.abs(mc.rebal.mdd - mc.hold.mdd) * 100);
+  const ddR = mc.rebal.mdd >= mc.hold.mdd;
+  const a = dm < total * 0.01 ? '두 방법의 중간값은 거의 같아요.' : `중간값은 ${name(medR)} 쪽이 ${eok(dm)} 많아요.`;
+  const b = dd < 1 ? '' : ` 도중 최대 하락은 ${name(ddR)} 쪽이 ${dd}%p 작아요.`;
+  return a + b;
+}
+
 function compareCard(inv) {
   if (!state.invest?.market) return '';
   const s = simulate(inv, compareYears());
@@ -193,6 +205,7 @@ function compareCard(inv) {
   const { mc, total } = s;
   return `<div class="card net-card" data-act="compare"><h3>리밸런싱 하면 vs 안 하면 <span class="h3-note">${mc.years}년 뒤 · 누르면 자세히</span></h3>
     ${compareSvg(mc, total)}${legend(s.hasTarget)}${cmpGrid(mc, total)}
+    <div class="li"><div class="l"><div class="s">${esc(verdict(mc, total))}</div></div></div>
     <div class="s net-sync">${s.m.from.slice(0, 4)}~${s.m.to.slice(0, 4)}년 실제 월 수익률로 ${mc.paths.toLocaleString('ko-KR')}번 셈한 예상이에요. 보장된 수익이 아니에요.</div></div>`;
 }
 const compareYears = () => state.settings.compareYears || 10;
@@ -207,9 +220,11 @@ function compareSheet() {
       const { a, t } = rebalState(inv);
       const src = m.src || {};
       const pc = (x) => `${(x * 100).toFixed(1)}%`;
+      const lossTxt = (x) => (x < 0.01 ? '1% 미만' : `${Math.round(x * 100)}%`);
       body.innerHTML = `<div class="seg" style="margin:4px 10px">${[5, 10, 20].map((y) => `<button data-y="${y}" class="${y === mc.years ? 'on' : ''}">${y}년</button>`).join('')}</div>
         <div class="card">${compareSvg(mc, total)}${legend(s.hasTarget)}${cmpGrid(mc, total)}
-          <div class="li"><div class="l"><div class="s">지금 ${eok(total)}에서 시작해서, 더 넣는 돈 없이 굴렸을 때예요. ${mc.years}년 뒤 손해일 가능성: 리밸런싱 ${pc(mc.rebal.loss)}, 그대로 ${pc(mc.hold.loss)}.</div></div></div></div>
+          <div class="li"><div class="l">${esc(verdict(mc, total))}</div></div>
+          <div class="li"><div class="l"><div class="s">지금 ${eok(total)}에서 시작해서, 더 넣는 돈 없이 굴렸을 때예요. ${mc.years}년 뒤 원금보다 줄어 있을 가능성: 리밸런싱 ${lossTxt(mc.rebal.loss)}, 그대로 ${lossTxt(mc.hold.loss)}.</div></div></div></div>
         ${bt ? `<div class="card"><h3>지난 ${bt.years}년에 실제로 했다면 <span class="h3-note">${bt.from.replace('-', '.')}~${bt.to.replace('-', '.')}</span></h3>
           <div class="li"><div class="l">리밸런싱<div class="s">도중 최대 하락 ${(bt.rebal.mdd * 100).toFixed(0)}%</div></div><div class="r num">${eok(bt.rebal.mult * total)}<div class="s">연 ${pctY(bt.rebal.cagr)}</div></div></div>
           <div class="li"><div class="l">그대로 두기<div class="s">도중 최대 하락 ${(bt.hold.mdd * 100).toFixed(0)}%</div></div><div class="r num">${eok(bt.hold.mult * total)}<div class="s">연 ${pctY(bt.hold.cagr)}</div></div></div></div>` : ''}
