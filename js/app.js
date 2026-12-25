@@ -18,12 +18,14 @@ import * as stats from './views/stats.js';
 import * as budget from './views/budget.js';
 import * as assets from './views/assets.js';
 import * as more from './views/more.js';
+import * as investView from './views/invest.js';
 
 const TABS = [
   ['ledger', '가계부', icon.book, ledger],
   ['stats', '통계', icon.chart, stats],
   ['budget', '예산', icon.target, budget],
   ['assets', '자산', icon.wallet, assets],
+  ['invest', '투자', icon.invest, investView],
   ['more', '더보기', icon.more, more],
 ];
 
@@ -173,7 +175,7 @@ async function checkInvest() {
     state.invest = data;
     const moved = await syncInvestCash();
     if (same && !moved) return;
-    if ((ui.tab === 'assets' || moved) && !document.querySelector('.sheet-bg')) render();
+    if ((ui.tab === 'assets' || ui.tab === 'invest' || moved) && !document.querySelector('.sheet-bg')) render();
   } catch { /* offline or no access: keep the copy on this phone */ }
 }
 // After a pick on the 자산 tab the inbox job takes about a minute; look again then.

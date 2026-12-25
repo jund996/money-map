@@ -54,6 +54,7 @@ export const icon = {
   chart: P('<circle cx="12" cy="12" r="8"/><path d="M12 4v8l6 4"/>'),
   target: P('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".9" fill="currentColor"/>'),
   wallet: P('<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12h2"/><path d="M6 6V5a2 2 0 0 1 2-2h9"/>'),
+  invest: P('<path d="M4 19h16"/><path d="M5 15l4-4 3 3 6-7"/><path d="M15 7h3v3"/>'),
   more: P('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'),
   left: P('<path d="M15 5l-7 7 7 7"/>'),
   down: P('<path d="M6 9l6 6 6-6"/>'),

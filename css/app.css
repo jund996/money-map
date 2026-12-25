@@ -111,7 +111,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 
 /* tab bar */
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; height: calc(var(--tabbar) + var(--safe-b)); padding-bottom: var(--safe-b);
-  background: var(--card); border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(5, 1fr); z-index: 7; }
+  background: var(--card); border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(6, 1fr); z-index: 7; }
 .tabbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 10.5px; color: var(--muted); }
 .tabbar button svg { width: 21px; height: 21px; }
 .tabbar button.on { color: var(--accent); font-weight: 600; }
@@ -360,3 +360,24 @@ button.coach-amt { display: flex; align-items: baseline; gap: 2px; width: 100%; 
 .div-bars > div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
 .div-bars i { display: block; width: 100%; max-width: 18px; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 1px; }
 .div-bars span { font-size: 10px; color: var(--muted); margin-top: 3px; }
+
+/* 투자 tab: 리밸런싱 하면 vs 안 하면 */
+:root { --cmp-r: var(--accent); --cmp-h: #8a8f98; }
+.cmp-chart .br { fill: color-mix(in srgb, var(--cmp-r) 16%, transparent); stroke: none; }
+.cmp-chart .bh { fill: color-mix(in srgb, var(--cmp-h) 16%, transparent); stroke: none; }
+.cmp-chart .mr { fill: none; stroke: var(--cmp-r); stroke-width: 2; stroke-linejoin: round; }
+.cmp-chart .mh { fill: none; stroke: var(--cmp-h); stroke-width: 1.8; stroke-dasharray: 4 3; stroke-linejoin: round; }
+.cmp-chart .er, .cmp-chart .eh { text-anchor: start; font-size: 9px; font-weight: 600; }
+.cmp-chart .er { fill: var(--cmp-r); } .cmp-chart .eh { fill: var(--cmp-h); }
+.cmp-legend { padding: 4px 12px 0; }
+.cmp-legend i.mr { background: var(--cmp-r); }
+.cmp-legend i.mh { background: var(--cmp-h); }
+.cmp-legend i.bd { height: 8px; background: color-mix(in srgb, var(--cmp-r) 16%, transparent); }
+.cmp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 10px 4px; }
+.cmp-col { background: var(--bg); border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; }
+.cmp-col .cmp-t { font-size: 12px; font-weight: 700; }
+.cmp-col.r .cmp-t { color: var(--cmp-r); } .cmp-col.h .cmp-t { color: var(--cmp-h); }
+.cmp-col small { display: block; font-size: 11px; color: var(--sub); }
+.cmp-col b { font-size: 15px; }
+/* 퇴직연금 위험자산 한도: the 70% mark on the bar */
+.pbar.risk > b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .55; border-radius: 1px; }
