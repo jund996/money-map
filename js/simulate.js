@@ -35,10 +35,10 @@ export function kindStats(market) {
   return out;
 }
 
-/** One path: months as indices into the record. With rebalance, back to target every 12 months. Returns yearly values and the deepest fall. */
+/** One path: months as indices into the record. With rebalance, back to target every 12 months. Returns the value after each month, the deepest fall and the final shares. */
 function run(market, idx, w, rebal) {
   const v = KIND_IDS.map((k) => w[k]);
-  const years = [1];
+  const months = [1];
   let peak = 1, mdd = 0;
   for (let i = 0; i < idx.length; i++) {
     const m = idx[i];
@@ -46,26 +46,26 @@ function run(market, idx, w, rebal) {
     const tot = v.reduce((s, x) => s + x, 0);
     peak = Math.max(peak, tot);
     mdd = Math.min(mdd, tot / peak - 1);
-    if ((i + 1) % 12 === 0) {
-      years.push(tot);
-      if (rebal) for (let j = 0; j < KIND_IDS.length; j++) v[j] = tot * w[KIND_IDS[j]];
-    }
+    months.push(tot);
+    if (rebal && (i + 1) % 12 === 0) for (let j = 0; j < KIND_IDS.length; j++) v[j] = tot * w[KIND_IDS[j]];
   }
-  return { years, mdd };
+  const tot = v.reduce((s, x) => s + x, 0);
+  return { months, mdd, shares: Object.fromEntries(KIND_IDS.map((k, j) => [k, v[j] / tot])) };
 }
 
 const q = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
 
-function summarize(runs, years) {
+function summarize(runs, years, step) {
   const band = [];
-  for (let y = 0; y <= years; y++) {
-    const xs = runs.map((r) => r.years[y]).sort((a, b) => a - b);
-    band.push({ p10: q(xs, 0.1), p50: q(xs, 0.5), p90: q(xs, 0.9) });
+  for (let t = 0; t <= years * 12; t += step) {
+    const xs = runs.map((r) => r.months[t]).sort((a, b) => a - b);
+    band.push({ t, p10: q(xs, 0.1), p50: q(xs, 0.5), p90: q(xs, 0.9) });
   }
-  const fin = runs.map((r) => r.years[years]).sort((a, b) => a - b);
+  const fin = runs.map((r) => r.months[years * 12]).sort((a, b) => a - b);
   const mdd = runs.map((r) => r.mdd).sort((a, b) => a - b);
+  const shares = Object.fromEntries(KIND_IDS.map((k) => [k, q(runs.map((r) => r.shares[k]).sort((a, b) => a - b), 0.5)]));
   return {
-    band,
+    band, shares,
     median: q(fin, 0.5), bad: q(fin, 0.1), good: q(fin, 0.9),
     cagr: Math.pow(q(fin, 0.5), 1 / years) - 1,
     mdd: q(mdd, 0.5),
@@ -75,7 +75,8 @@ function summarize(runs, years) {
 
 /**
  * from: today's weights (left to drift). to: target weights (set now, then once a year).
- * Returns { hold, rebal } each with yearly bands (multiples of today's money) and key numbers, or null without enough record.
+ * Returns { hold, rebal } each with bands (multiples of today's money; a point a month up to 3 years, else a point a year),
+ * key numbers and the median final shares, or null without enough record.
  */
 export function compare(market, from, to, { years = 10, paths = 2000, seed = 20261225 } = {}) {
   const n = market?.months?.length || 0;
@@ -93,7 +94,8 @@ export function compare(market, from, to, { years = 10, paths = 2000, seed = 202
     hold.push(run(market, idx, a, false));
     rebal.push(run(market, idx, b, true));
   }
-  return { years, paths, hold: summarize(hold, years), rebal: summarize(rebal, years) };
+  const step = years <= 3 ? 1 : 12;
+  return { years, paths, step, hold: summarize(hold, years, step), rebal: summarize(rebal, years, step) };
 }
 
 /** The same two ways over the real record, month by month: what each would have done from the first month to the last. */
@@ -102,9 +104,9 @@ export function backtest(market, from, to) {
   if (n < 12) return null;
   const idx = Array.from({ length: n }, (_, i) => i);
   const h = run(market, idx, norm(from), false), r = run(market, idx, norm(to), true);
-  const last = (x) => x.years[x.years.length - 1];
   const yrs = Math.floor(n / 12);
+  const at = (x) => x.months[yrs * 12];
   return { from: market.months[0], to: market.months[yrs * 12 - 1], years: yrs,
-    hold: { mult: last(h), cagr: Math.pow(last(h), 1 / yrs) - 1, mdd: h.mdd },
-    rebal: { mult: last(r), cagr: Math.pow(last(r), 1 / yrs) - 1, mdd: r.mdd } };
+    hold: { mult: at(h), cagr: Math.pow(at(h), 1 / yrs) - 1, mdd: h.mdd },
+    rebal: { mult: at(r), cagr: Math.pow(at(r), 1 / yrs) - 1, mdd: r.mdd } };
 }

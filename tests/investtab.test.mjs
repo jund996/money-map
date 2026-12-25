@@ -22,6 +22,8 @@ test('compare gives bands for both ways, same seed same answer', () => {
   const b = compare(market, { kr: 0.7, us: 0.3 }, { kr: 0.5, us: 0.5 }, { years: 5, paths: 300 });
   assert.deepEqual(a, b);
   assert.equal(a.hold.band.length, 6);
+  assert.equal(compare(market, { kr: 1 }, { kr: 1 }, { years: 1, paths: 50 }).hold.band.length, 13);
+  assert.ok(Math.abs(Object.values(a.hold.shares).reduce((x, y) => x + y, 0) - 1) < 0.05);
   assert.equal(a.rebal.band[0].p50, 1);
   for (const s of [a.hold, a.rebal]) assert.ok(s.bad <= s.median && s.median <= s.good && s.mdd <= 0);
   assert.equal(compare({ months: months.slice(0, 20), r: market.r }, {}, {}), null);

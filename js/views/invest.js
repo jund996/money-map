@@ -153,23 +153,30 @@ function simulate(inv, years) {
   const from = Object.fromEntries(a.kinds.map((k) => [k.id, k.share]));
   const to = t || from;
   const key = JSON.stringify([m.to, m.months.length, from, to, years]);
-  if (simCache.key !== key) simCache = { key, res: { mc: compare(m, from, to, { years }), bt: backtest(m, from, to), total: a.total, hasTarget: !!t, stats: kindStats(m), m } };
+  if (simCache.key !== key) simCache = { key, res: { mc: compare(m, from, to, { years }), bt: backtest(m, from, to), total: a.total, hasTarget: !!t, stats: kindStats(m), m, from } };
   return simCache.res;
 }
 const pctY = (r) => `${r >= 0 ? '+' : ''}${(r * 100).toFixed(1)}%`;
 
+/** An axis label: 억 with one decimal when the chart spans less than about 3억, else whole 억 (or 만 below 1억). */
+function tick(v, span) {
+  if (v < 1e8) return `${Math.round(v / 1e6) * 100}만`.replace(/(\d)(?=(\d{3})+만)/g, '$1,');
+  return `${(v / 1e8).toFixed(span < 3e8 ? 1 : 0)}억`;
+}
+
 function compareSvg(mc, total) {
   const W = 360, H = 160, x0 = 30, x1 = 296, top = 14, bottom = 128;
-  const Y0 = mc.years;
+  const T = mc.years * 12;
   const all = [...mc.hold.band, ...mc.rebal.band];
   let lo = Math.min(...all.map((b) => b.p10)), hi = Math.max(...all.map((b) => b.p90));
   lo = Math.min(lo, 1); if (hi === lo) hi += 1;
-  const X = (y) => x0 + (y / Y0) * (x1 - x0), Y = (v) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
-  const band = (b) => `${b.map((p, y) => `${y ? 'L' : 'M'}${X(y).toFixed(1)},${Y(p.p90).toFixed(1)}`).join('')}${[...b].reverse().map((p, i) => `L${X(Y0 - i).toFixed(1)},${Y(p.p10).toFixed(1)}`).join('')}Z`;
-  const mid = (b) => b.map((p, y) => `${y ? 'L' : 'M'}${X(y).toFixed(1)},${Y(p.p50).toFixed(1)}`).join('');
-  const ticks = [lo, (lo + hi) / 2, hi].map((v) => `<line class="zl" x1="${x0}" x2="${x1}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="tx" x="${x0 - 3}" y="${(Y(v) + 3).toFixed(1)}" style="text-anchor:end">${eok(v * total).replace(/ .*/, '')}</text>`).join('');
-  const xs = [0, Math.round(Y0 / 2), Y0].map((y) => `<text class="tx" x="${X(y).toFixed(1)}" y="${H - 14}">${y ? `${y}년` : '지금'}</text>`).join('');
-  const endR = mc.rebal.band[Y0].p50, endH = mc.hold.band[Y0].p50;
+  const X = (t) => x0 + (t / T) * (x1 - x0), Y = (v) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
+  const band = (b) => `${b.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.p90).toFixed(1)}`).join('')}${[...b].reverse().map((p) => `L${X(p.t).toFixed(1)},${Y(p.p10).toFixed(1)}`).join('')}Z`;
+  const mid = (b) => b.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.p50).toFixed(1)}`).join('');
+  const ticks = [lo, (lo + hi) / 2, hi].map((v) => `<line class="zl" x1="${x0}" x2="${x1}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="tx" x="${x0 - 3}" y="${(Y(v) + 3).toFixed(1)}" style="text-anchor:end">${tick(v * total, (hi - lo) * total)}</text>`).join('');
+  const when = (t) => (!t ? '지금' : t % 12 ? `${t < 12 ? t : (t / 12).toFixed(1)}${t < 12 ? '개월' : '년'}` : `${t / 12}년`);
+  const xs = [0, T / 2, T].map((t) => `<text class="tx" x="${X(t).toFixed(1)}" y="${H - 14}">${when(t)}</text>`).join('');
+  const endR = mc.rebal.band[mc.rebal.band.length - 1].p50, endH = mc.hold.band[mc.hold.band.length - 1].p50;
   const gap = Math.abs(Y(endR) - Y(endH)) < 11 ? (endR >= endH ? [-6, 6] : [6, -6]) : [0, 0];
   return `<svg class="tchart cmp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="리밸런싱 하면과 안 하면의 예상 평가액">
     ${ticks}<path class="bh" d="${band(mc.hold.band)}"/><path class="br" d="${band(mc.rebal.band)}"/>
@@ -198,6 +205,29 @@ function verdict(mc, total) {
   return a + b;
 }
 
+/**
+ * A few plain lines under the chart: what was compared, which way came out ahead and why,
+ * and what rebalancing is for (keeping the mix, so one kind doesn't grow into most of the risk).
+ */
+function explain(s) {
+  const { mc, total, hasTarget, from } = s;
+  const out = [];
+  if (!hasTarget) out.push('목표 비중을 아직 정하지 않아서, 지금 비중을 그대로 지키는 경우와 비교했어요. 리밸런싱 제안에서 목표를 정하면 그 비중으로 바뀌어요.');
+  if (mc.years === 1) {
+    out.push('1년이 지나야 처음 다시 맞추기 때문에, 1년 동안은 두 방법이 같아요.');
+    return out;
+  }
+  out.push(verdict(mc, total));
+  // The kind whose share grows most when left alone.
+  const grow = KINDS.map((k) => ({ ...k, now: from[k.id] || 0, then: mc.hold.shares[k.id] || 0 })).sort((a, b) => (b.then - b.now) - (a.then - a.now))[0];
+  if (grow && grow.then - grow.now >= 0.03) {
+    const ahead = mc.hold.median > mc.rebal.median;
+    out.push(`그대로 두면 많이 오르는 ${grow.name} 비중이 지금 ${Math.round(grow.now * 100)}%에서 ${mc.years}년 뒤 약 ${Math.round(grow.then * 100)}%로 커져요. ${ahead ? '그래서 중간값은 높지만, 그만큼 한쪽에 쏠려서 떨어질 때도 더 크게 떨어져요.' : '한쪽에 쏠리는 만큼 떨어질 때도 더 크게 떨어져요.'}`);
+  }
+  out.push('리밸런싱은 수익을 늘리는 방법이라기보다, 정해 둔 비중을 지켜서 한쪽으로 쏠리는 위험을 줄이는 방법이에요.');
+  return out;
+}
+
 function compareCard(inv) {
   if (!state.invest?.market) return '';
   const s = simulate(inv, compareYears());
@@ -205,10 +235,11 @@ function compareCard(inv) {
   const { mc, total } = s;
   return `<div class="card net-card" data-act="compare"><h3>리밸런싱 하면 vs 안 하면 <span class="h3-note">${mc.years}년 뒤 · 누르면 자세히</span></h3>
     ${compareSvg(mc, total)}${legend(s.hasTarget)}${cmpGrid(mc, total)}
-    <div class="li"><div class="l"><div class="s">${esc(verdict(mc, total))}</div></div></div>
+    <div class="li"><div class="l"><div class="s">${explain(s).map(esc).join('<br>')}</div></div></div>
     <div class="s net-sync">${s.m.from.slice(0, 4)}~${s.m.to.slice(0, 4)}년 실제 월 수익률로 ${mc.paths.toLocaleString('ko-KR')}번 셈한 예상이에요. 보장된 수익이 아니에요.</div></div>`;
 }
-const compareYears = () => state.settings.compareYears || 10;
+const YEARS = [1, 3, 5, 10];
+const compareYears = () => (YEARS.includes(state.settings.compareYears) ? state.settings.compareYears : 10);
 
 function compareSheet() {
   sheet('리밸런싱 하면 vs 안 하면', (body) => {
@@ -221,9 +252,9 @@ function compareSheet() {
       const src = m.src || {};
       const pc = (x) => `${(x * 100).toFixed(1)}%`;
       const lossTxt = (x) => (x < 0.01 ? '1% 미만' : `${Math.round(x * 100)}%`);
-      body.innerHTML = `<div class="seg" style="margin:4px 10px">${[5, 10, 20].map((y) => `<button data-y="${y}" class="${y === mc.years ? 'on' : ''}">${y}년</button>`).join('')}</div>
+      body.innerHTML = `<div class="seg" style="margin:4px 10px">${YEARS.map((y) => `<button data-y="${y}" class="${y === mc.years ? 'on' : ''}">${y}년</button>`).join('')}</div>
         <div class="card">${compareSvg(mc, total)}${legend(s.hasTarget)}${cmpGrid(mc, total)}
-          <div class="li"><div class="l">${esc(verdict(mc, total))}</div></div>
+          <div class="li"><div class="l"><div class="s">${explain(s).map(esc).join('<br>')}</div></div></div>
           <div class="li"><div class="l"><div class="s">지금 ${eok(total)}에서 시작해서, 더 넣는 돈 없이 굴렸을 때예요. ${mc.years}년 뒤 원금보다 줄어 있을 가능성: 리밸런싱 ${lossTxt(mc.rebal.loss)}, 그대로 ${lossTxt(mc.hold.loss)}.</div></div></div></div>
         ${bt ? `<div class="card"><h3>지난 ${bt.years}년에 실제로 했다면 <span class="h3-note">${bt.from.replace('-', '.')}~${bt.to.replace('-', '.')}</span></h3>
           <div class="li"><div class="l">리밸런싱<div class="s">도중 최대 하락 ${(bt.rebal.mdd * 100).toFixed(0)}%</div></div><div class="r num">${eok(bt.rebal.mult * total)}<div class="s">연 ${pctY(bt.rebal.cagr)}</div></div></div>
