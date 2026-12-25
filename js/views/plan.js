@@ -7,6 +7,8 @@ import { pensionStatus, SAVING_MAX, TOTAL_MAX } from '../pension.js';
 import { findRegular, START_WORDS, LOAN_WORDS } from '../fixed.js';
 import { loanRows, payoff, METHODS } from '../loans.js';
 import { cardPlan } from '../cardplan.js';
+import { goalStatus } from '../goals.js';
+import { investSummary, OWNER } from '../invest.js';
 import { isCardAsset } from '../store.js';
 
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
@@ -138,7 +140,7 @@ export function loansSheet() {
 
 function loanEdit(old) {
   const cands = loanCandidates();
-  const debts = state.assets.filter((a) => a.status !== 'archived' && ((derived().balances.get(a.id) || 0) < 0 || LOAN_WORDS.test(a.name) || /할부|캐피탈/.test(a.name)));
+  const debts = state.assets.filter((a) => a.status !== 'archived' && !isCardAsset(a) && !/현금/.test(a.name) && ((derived().balances.get(a.id) || 0) < 0 || LOAN_WORDS.test(a.name) || /할부|캐피탈/.test(a.name)));
   sheet(old ? '대출·할부 고치기' : '대출·할부 연결하기', (body, close) => {
     const x = old || {};
     body.innerHTML = `<div class="form"><div class="fields">
@@ -224,5 +226,100 @@ export function cardPlanSheet() {
       ${p.banks.length ? `<div class="card"><h3>출금 통장</h3>${p.banks.map((b) => `<div class="li"><div class="l">${esc(b.name)}<div class="s">잔액 ${won(b.balance)}원 · 빠져나갈 돈 ${won(b.need)}원</div></div><div class="r num ${b.short ? 'exp' : 'inc'}">${b.short ? `${won(b.short)} 모자람` : '충분'}</div></div>`).join('')}</div>` : ''}
       <div class="card">${p.rows.map((r) => `<div class="li"><div class="l">${esc(r.name)}<div class="s">${r.due > 0 ? `${md(r.dueDate)} ${won(r.due)}원${r.dueDate < today ? ' (결제일 지남, 결제 기록 없음)' : ''} · ` : ''}이번 주기 ${won(r.open)}원 → ${md(r.openDate)} 결제${r.bankId ? ` · ${esc(assetName(r.bankId))}에서` : ' · 출금 통장 없음'}</div></div><div class="r num">${won(r.due)}</div></div>`).join('')}</div>
       <div class="form"><p class="note">결제 예정은 지난 정산일까지 쓰고 아직 갚지 않은 금액이에요. 지금 쓰는 중인 금액은 다음 결제일에 나가요. 할부는 이 앱에 들어온 금액 그대로 세요(카드사가 나눠 청구하는 할부 회차는 따로 알 수 없어요). 출금 통장은 자산 정보에서 카드마다 고를 수 있어요.${p.noDay ? ` 결제일이 없는 카드 ${p.noDay}장은 빠졌어요.` : ''}</p></div>`;
+  }, { full: true });
+}
+
+// ---- 목표 저축 ----
+const goals = () => state.settings.goals || [];
+const gStatus = (g) => goalStatus(g, store.shownTx(), state.invest, todayYmd());
+
+function goalLine(g, st) {
+  if (st.done) return '목표 금액을 모았어요';
+  const parts = [];
+  if (g.due && st.months > 0) parts.push(`${ym(g.due)}까지 매달 ${man(st.need)}원`);
+  else if (g.due) parts.push(`${ym(g.due)}이 지났어요 · ${man(st.left)}원 남음`);
+  else parts.push(`${man(st.left)}원 남음`);
+  if (st.pace != null) parts.push(st.pace > 0 ? `최근 월 ${man(st.pace)}원씩 늘어 ${st.eta ? `${ym(st.eta)} 예상` : ''}` : '최근 3달 늘지 않았어요');
+  return parts.join(' · ');
+}
+
+export function goalCard() {
+  const list = goals();
+  if (!list.length) {
+    if (!state.tx.length && !state.invest) return '';
+    return `<div class="card asset-group" data-act="goals"><div class="li"><div class="l">목표 저축을 만들어 볼까요?<div class="s">여행, 딸 교육자금처럼 목표 금액과 날짜를 정하고 통장·투자 계좌를 묶으면, 잔액을 따라 저절로 채워져요.</div></div><div class="r">›</div></div></div>`;
+  }
+  return `<div class="card asset-group" data-act="goals"><div class="grp-head"><span>목표 저축</span><span class="r">›</span></div>
+    ${list.map((g) => {
+      const st = gStatus(g);
+      return `<div class="li"><div class="l">${esc(g.name)} <span class="s">${man(st.now)} / ${man(st.target)}</span>${pbar(st.now, st.target, st.done ? '' : st.late ? 'warn' : '')}<div class="s" style="margin-top:4px">${esc(goalLine(g, st))}</div></div></div>`;
+    }).join('')}</div>`;
+}
+
+export function goalsSheet() {
+  sheet('목표 저축', (body) => {
+    const draw = () => {
+      const list = goals();
+      body.innerHTML = `${list.map((g) => {
+        const st = gStatus(g);
+        const names = [...(g.assets || []).map((id) => assetName(id)), ...(g.invest || []).map((id) => (state.invest?.accounts || []).find((a) => a.id === id)?.name || id)];
+        return `<div class="card"><div class="grp-head"><span>${esc(g.name)}</span><span class="num">${won(st.now)} / ${won(st.target)}</span></div>
+          <div class="li"><div class="l">${pbar(st.now, st.target, st.late ? 'warn' : '')}<div class="s" style="margin-top:4px">${esc(goalLine(g, st))}</div><div class="s">묶은 계좌: ${esc(names.join(', ') || '없음')}</div></div></div>
+          <div class="li"><button class="mini-btn" data-edit="${esc(g.id)}">고치기</button><button class="mini-btn" data-del="${esc(g.id)}">지우기</button></div></div>`;
+      }).join('')}
+      <div class="form"><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+        <button class="btn ghost" data-new="trip" style="margin:0">여행</button>
+        <button class="btn ghost" data-new="edu" style="margin:0">딸 교육자금</button>
+        <button class="btn ghost" data-new="" style="margin:0">다른 목표</button></div>
+      <p class="note">목표에 묶은 통장·투자 계좌의 잔액이 그대로 모은 금액이 돼요. 한 계좌를 여러 목표에 묶으면 겹쳐서 세요. 속도는 최근 3달 동안 늘어난 금액으로 셌어요(투자 계좌는 시세 변동도 들어가요).</p></div>`;
+      body.querySelectorAll('[data-new]').forEach((b) => b.onclick = () => goalEdit(null, b.dataset.new));
+      body.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => goalEdit(goals().find((g) => g.id === b.dataset.edit)));
+      body.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+        const g = goals().find((x) => x.id === b.dataset.del);
+        if (!g || !(await confirmBox(`${g.name} 목표를 지울까요? 계좌와 내역은 그대로예요.`, '지우기', true))) return;
+        await store.saveSettings({ goals: goals().filter((x) => x.id !== g.id) });
+      });
+    };
+    const off = store.onChange(draw);
+    draw();
+    const obs = new MutationObserver(() => { if (!body.isConnected) { off(); obs.disconnect(); } });
+    obs.observe(document.body, { childList: true });
+  }, { full: true });
+}
+
+function goalEdit(old, kind = '') {
+  const inv = investSummary(state.invest);
+  const accs = inv?.accounts || [];
+  const assets = state.assets.filter((a) => a.status !== 'archived' && a.status !== 'hidden' && !isCardAsset(a));
+  const x = old || {
+    name: kind === 'trip' ? '여행' : kind === 'edu' ? '딸 교육자금' : '',
+    assets: kind === 'trip' ? assets.filter((a) => /여행/.test(a.name)).map((a) => a.id) : [],
+    invest: kind === 'edu' ? accs.filter((a) => a.owner === 'daughter').map((a) => a.id) : [],
+  };
+  sheet(old ? '목표 고치기' : '목표 만들기', (body, close) => {
+    const bal = derived().balances;
+    body.innerHTML = `<div class="form"><div class="fields">
+        <div class="field"><label>이름</label><input data-f="name" value="${esc(x.name || '')}" placeholder="예: 여름 가족여행"></div>
+        <div class="field"><label>목표 금액</label><input class="num" inputmode="numeric" data-f="target" value="${x.target ?? ''}" placeholder="예: 5,000,000"></div>
+        <div class="field"><label>언제까지</label><input type="month" data-f="due" value="${esc(x.due || '')}"></div></div></div>
+      <div class="card"><h3>묶을 계좌 <span class="h3-note">잔액이 모은 금액이 돼요</span></h3>
+        ${accs.map((a) => `<label class="li"><input type="checkbox" data-inv="${esc(a.id)}" ${(x.invest || []).includes(a.id) ? 'checked' : ''} style="width:18px;height:18px;margin:0"><div class="l">${esc(a.name)} <span class="s">투자 · ${OWNER[a.owner] || ''}</span></div><div class="r num">${won(a.value)}</div></label>`).join('')}
+        ${assets.map((a) => `<label class="li"><input type="checkbox" data-as="${esc(a.id)}" ${(x.assets || []).includes(a.id) ? 'checked' : ''} style="width:18px;height:18px;margin:0"><div class="l">${esc(a.name)}</div><div class="r num">${won(bal.get(a.id) || 0)}</div></label>`).join('')}
+      </div>
+      <div class="form"><p class="note">목표만을 위한 통장이 없으면 새로 만들어 이체해 두는 게 가장 정확해요.</p><button class="btn" data-save>저장</button></div>`;
+    body.querySelector('[data-save]').onclick = async () => {
+      const name = body.querySelector('[data-f="name"]').value.trim();
+      const target = parseAmount(body.querySelector('[data-f="target"]').value);
+      if (!name) return toast('이름을 넣어 주세요');
+      if (!(target > 0)) return toast('목표 금액을 넣어 주세요');
+      const g = {
+        id: old?.id || uid(), name, target, due: body.querySelector('[data-f="due"]').value || undefined,
+        assets: [...body.querySelectorAll('[data-as]:checked')].map((c) => c.dataset.as),
+        invest: [...body.querySelectorAll('[data-inv]:checked')].map((c) => c.dataset.inv),
+      };
+      if (!g.assets.length && !g.invest.length) return toast('계좌를 하나 이상 골라 주세요');
+      await store.saveSettings({ goals: [...goals().filter((y) => y.id !== g.id), g] });
+      close(); toast('목표를 저장했어요');
+    };
   }, { full: true });
 }

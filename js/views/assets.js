@@ -12,7 +12,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { inboxConf, sendPick } from '../inbox.js';
 import { rowHtml } from './common.js';
 import { openEntry } from './entry.js';
-import { pensionCard, pensionSheet, loanCard, loansSheet, cardPlanCard, cardPlanSheet } from './plan.js';
+import { pensionCard, pensionSheet, loanCard, loansSheet, cardPlanCard, cardPlanSheet, goalCard, goalsSheet } from './plan.js';
 
 export function render(ui) {
   const { balances, groupById } = derived();
@@ -53,6 +53,7 @@ export function render(ui) {
     ${investCard(inv)}
     ${pensionCard()}
     ${loanCard()}
+    ${goalCard()}
     ${allocCard(inv)}
     ${divCard(inv)}
     ${body}
@@ -418,6 +419,7 @@ const actions = {
   pension: () => pensionSheet(),
   loans: () => loansSheet(),
   cardPlan: () => cardPlanSheet(),
+  goals: () => goalsSheet(),
   invest: (t) => investSheet(t.dataset.id),
   pendingTrades: () => pendingSheet(),
   alloc: () => allocSheet(),
