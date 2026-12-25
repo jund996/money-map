@@ -12,6 +12,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { inboxConf, sendPick } from '../inbox.js';
 import { rowHtml } from './common.js';
 import { openEntry } from './entry.js';
+import { pensionCard, pensionSheet } from './plan.js';
 
 export function render(ui) {
   const { balances, groupById } = derived();
@@ -49,6 +50,7 @@ export function render(ui) {
     </div>
     ${netCard()}
     ${investCard(inv)}
+    ${pensionCard()}
     ${allocCard(inv)}
     ${divCard(inv)}
     ${body}
@@ -411,6 +413,7 @@ export function editAsset(a = null) {
 
 const actions = {
   netDetail: () => netDetail(),
+  pension: () => pensionSheet(),
   invest: (t) => investSheet(t.dataset.id),
   pendingTrades: () => pendingSheet(),
   alloc: () => allocSheet(),

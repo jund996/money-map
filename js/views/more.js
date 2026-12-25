@@ -11,7 +11,7 @@ import { editAsset } from './assets.js';
 import { openReport } from './report.js';
 import { inboxConf, setInbox, defaultRepo, testInbox } from '../inbox.js';
 
-export const APP_VERSION = '0.14.11';
+export const APP_VERSION = '0.15.0';
 
 export function render(ui) {
   const s = state.settings;
