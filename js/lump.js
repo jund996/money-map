@@ -21,8 +21,8 @@ export function lumpCycle(start, nowK) {
 }
 
 /** Whether an entry is lump spending: in a lump category, or a big one-off the monthly view leaves out. */
-export function isLump(e, cats, out) {
-  if (e.type !== 'expense') return false;
+export function isLump(e, cats, out, inst = new Set()) {
+  if (e.type !== 'expense' || inst.has(e.id)) return false;
   const why = out.get(e.id)?.why;
   if (why === 'back' || why === 'mark') return false;
   return why === 'big' || cats.has(e.categoryId || 'none');
@@ -30,11 +30,12 @@ export function isLump(e, cats, out) {
 
 /**
  * Where the lump budget stands.
- * - tx: all entries; out: realOut() map; cats: Set of lump categories; yearly: the year's amount.
+ * - tx: all entries; out: realOut() map; cats: Set of lump categories; yearly: the year's amount;
+ *   inst: installment ids (real.js installments), never lump.
  * - keyOf(date) -> 'YYYY-MM' ledger month; nowK: the ledger month now.
  * Returns { cycle, yearly, accrued, spent, left (accrued - spent), yearLeft, byCat [[c, v]], items, byMonth Map }.
  */
-export function lumpStatus({ tx, out, cats, yearly, start, nowK, keyOf }) {
+export function lumpStatus({ tx, out, cats, yearly, start, nowK, keyOf, inst = new Set() }) {
   const cycle = lumpCycle(start, nowK);
   const inCycle = new Set(cycle.months);
   const items = [];
@@ -42,7 +43,7 @@ export function lumpStatus({ tx, out, cats, yearly, start, nowK, keyOf }) {
   const byMonth = new Map();
   let spent = 0;
   for (const e of tx) {
-    if (!isLump(e, cats, out)) continue;
+    if (!isLump(e, cats, out, inst)) continue;
     const k = keyOf(e.date);
     if (!inCycle.has(k) || idx(k) > idx(nowK)) continue;
     items.push(e);
@@ -60,11 +61,11 @@ export function lumpStatus({ tx, out, cats, yearly, start, nowK, keyOf }) {
 }
 
 /** Lump spending in the `n` months before `nowK` (for setting the amount). */
-export function lumpPast({ tx, out, cats, nowK, keyOf, n = 12 }) {
+export function lumpPast({ tx, out, cats, nowK, keyOf, n = 12, inst = new Set() }) {
   const from = idx(nowK) - n, to = idx(nowK) - 1;
   let sum = 0, big = 0;
   for (const e of tx) {
-    if (!isLump(e, cats, out)) continue;
+    if (!isLump(e, cats, out, inst)) continue;
     const i = idx(keyOf(e.date));
     if (i < from || i > to) continue;
     sum += e.amount;

@@ -55,3 +55,20 @@ test('a big payment under a lender name stays in', () => {
   assert.ok(!x.has('l1'));
   assert.equal(x.get('l2').why, 'big');
 });
+
+test('installments: named ones, and one saved under another name at the same amount a month apart', async () => {
+  const { installments } = await import('../js/real.js');
+  const catName = (id) => ({ car: '자동차' }[id] || '');
+  const s = installments([
+    tx('n1', 'expense', 1490000, '2026-11-23', { categoryId: 'none', content: '테스트차 할부금' }),
+    tx('n2', 'expense', 1490000, '2026-12-23', { categoryId: 'car', content: '자동이체' }),
+    tx('n3', 'expense', 1490000, '2026-11-25', { categoryId: 'g', content: '선물' }),
+    tx('n4', 'expense', 50000, '2026-12-01', { content: '할부 수수료' }),
+    tx('n5', 'expense', 700000, '2026-12-05', { content: '가나캐피탈' }),
+  ], { catName });
+  assert.ok(s.has('n1') && s.has('n2') && s.has('n5'));
+  assert.ok(!s.has('n3'), 'two days apart is another payment');
+  assert.ok(!s.has('n4'), 'small amounts stay');
+  const x = excluded([tx('n2', 'expense', 1490000, '2026-12-23', { categoryId: 'car', content: '자동이체' })], { big: 1000000, inst: new Set(['n2']) });
+  assert.ok(!x.has('n2'));
+});

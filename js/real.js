@@ -15,6 +15,28 @@ export const normText = (s) => (s || '').replace(/[\d\s\-_.,/()[\]#*~:]+/g, '').
 
 const dayGap = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
 
+/** An installment or car finance payment in a description, memo or category name (not a loan's interest). */
+export const INSTALL_WORDS = /할부|캐피탈|커머셜|파이낸셜|오토론/;
+
+/**
+ * Installment payments: monthly repayments of something already bought (a car on 할부), kept apart
+ * from the monthly budget and from 목돈 alike. An expense of 100,000 or more is one when its description,
+ * memo or category name says so (INSTALL_WORDS); one of 300,000 or more saved under another name
+ * (a bank notification's) is one too when it is within 1% of such a payment 20 to 70 days before or after.
+ * catName(id) -> category name. Returns a Set of entry ids.
+ */
+export function installments(tx, { catName = () => '' } = {}) {
+  const named = tx.filter((e) => e.type === 'expense' && e.amount >= 100000
+    && INSTALL_WORDS.test(`${e.content || ''} ${e.memo || ''} ${e.categoryId ? catName(e.categoryId) : ''}`));
+  const out = new Set(named.map((e) => e.id));
+  if (!named.length) return out;
+  for (const e of tx) {
+    if (e.type !== 'expense' || e.amount < 300000 || out.has(e.id)) continue;
+    if (named.some((o) => Math.abs(o.amount - e.amount) <= o.amount * 0.01 && Math.abs(dayGap(o.date, e.date)) >= 20 && Math.abs(dayGap(o.date, e.date)) <= 70)) out.add(e.id);
+  }
+  return out;
+}
+
 /**
  * Whether entry `n` (an expense or a transfer) looks like another payment of the same regular one as `e`
  * (paid in an earlier month): the same description, the same repeat item, or an amount within 15%
@@ -45,7 +67,7 @@ export function samePayment(e, n, { fixed = new Set(), catName = () => '' } = {}
  *   or the like (STEADY_WORDS), or the same content comes back in another month at about the same amount.
  * An entry marked e.real === 'keep' is never left out.
  */
-export function excluded(tx, { big = BIG_DEFAULT, regular = [] } = {}) {
+export function excluded(tx, { big = BIG_DEFAULT, regular = [], inst = new Set() } = {}) {
   const out = new Map();
   const free = (e) => e.real !== 'keep' && !out.has(e.id);
   for (const e of tx) if (e.real === 'out' && (e.type === 'expense' || e.type === 'income')) out.set(e.id, { why: 'mark' });
@@ -102,7 +124,7 @@ export function excluded(tx, { big = BIG_DEFAULT, regular = [] } = {}) {
     const pairsNamed = (e) => named.some((o) => o.id !== e.id && (o.categoryId || 'none') === (e.categoryId || 'none') && o.date.slice(0, 7) !== e.date.slice(0, 7) && Math.abs(o.amount - e.amount) <= o.amount * 0.05);
     for (const e of tx) {
       if (e.type !== 'expense' || e.amount < big || !free(e) || steady.has(e.categoryId || 'none')) continue;
-      if (repeating.has(e.id) || words(e) || pairsNamed(e)) continue;
+      if (repeating.has(e.id) || words(e) || pairsNamed(e) || inst.has(e.id)) continue;
       out.set(e.id, { why: 'big' });
     }
   }

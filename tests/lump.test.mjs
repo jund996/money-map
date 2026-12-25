@@ -25,3 +25,10 @@ test('lump spending: lump categories and big one-offs, not money that came back'
   const p = lumpPast({ tx, out, cats: new Set(['gift']), nowK: '2026-12', keyOf });
   assert.equal(p.sum, 700000);
 });
+
+test('an installment payment is never lump spending', async () => {
+  const { isLump } = await import('../js/lump.js');
+  const e = { id: 'i', type: 'expense', amount: 1490000, date: '2026-12-23', categoryId: 'trip' };
+  assert.equal(isLump(e, new Set(['trip']), new Map()), true);
+  assert.equal(isLump(e, new Set(['trip']), new Map(), new Set(['i'])), false);
+});

@@ -1,6 +1,6 @@
 // 예산 코치 (통계 › 예산): where this month stands, what to watch, and a budget built from past spending.
 import * as store from '../store.js';
-import { state, catName, sortedCategories, viewTx, shownTx, realOn, realOut as realOutMap, lumpOn, lumpCats } from '../store.js';
+import { state, catName, sortedCategories, viewTx, shownTx, realOn, realOut as realOutMap, lumpOn, lumpCats, instIds } from '../store.js';
 import { lumpNow } from './lump.js';
 import { won, todayYmd, parseAmount, periodOf, shiftMonth } from '../util.js';
 import { esc, sheet, toast } from '../ui.js';
@@ -197,10 +197,11 @@ function lumpOutLine(k, sd) {
   if (!lumpOn()) return '';
   const cats = lumpCats();
   const x = realOn('budget') ? realOutMap() : null;
+  const inst = instIds();
   const by = new Map();
   let sum = 0;
   for (const e of shownTx()) {
-    if (e.type !== 'expense' || !cats.has(e.categoryId || 'none') || (x && x.has(e.id))) continue;
+    if (e.type !== 'expense' || !cats.has(e.categoryId || 'none') || (x && x.has(e.id)) || inst.has(e.id)) continue;
     const p = periodOf(e.date, sd);
     if (ymKey(p.year, p.month) !== k) continue;
     const c = e.categoryId || 'none';
@@ -210,6 +211,22 @@ function lumpOutLine(k, sd) {
   if (!sum) return '<div class="now-lump mut">목돈으로 뺀 지출은 아직 없어요</div>';
   const parts = [...by].sort((a, b) => b[1] - a[1]).map(([c, v]) => `${esc(catName(c === 'none' ? null : c))} ${man(v)}`);
   return `<div class="now-lump">목돈으로 뺀 ${man(sum)}: ${parts.join(' · ')}</div>`;
+}
+
+/** One line over the month's figure: installment payments this month, which the monthly budget leaves out. */
+function instLine(k, sd) {
+  const inst = instIds();
+  if (!inst.size) return '';
+  const rows = [];
+  for (const e of shownTx()) {
+    if (!inst.has(e.id)) continue;
+    const p = periodOf(e.date, sd);
+    if (ymKey(p.year, p.month) === k) rows.push(e);
+  }
+  if (!rows.length) return '';
+  const sum = rows.reduce((t, e) => t + e.amount, 0);
+  const names = rows.sort((a, b) => b.amount - a.amount).map((e) => esc(e.content || catName(e.categoryId))).join(' · ');
+  return `<div class="now-lump">고정 할부금 ${man(sum)}은 예산과 따로 봐요: ${names}</div>`;
 }
 
 function nowCard(ui, ctx, bf, p) {
@@ -223,9 +240,9 @@ function nowCard(ui, ctx, bf, p) {
   else if (spent > limit) monthSub = `${mw(spent - limit)} 넘었어요.`;
   else monthSub = `${mw(limit - spent)} 남았어요.`;
   if (limit && fc != null) monthSub += fc > limit ? ` 이 속도면 월말 ${mw(fc)}으로 ${mw(fc - limit)} 넘겨요.` : ` 이 속도면 월말 ${mw(fc)}이에요.`;
-  const lumpLine = lumpOutLine(k, ctx.sd);
+  const lumpLine = lumpOutLine(k, ctx.sd) + instLine(k, ctx.sd);
   const monthBlk = `<div class="now-blk">
-    <div class="now-top"><span>${M}월 실지출${lumpOn() ? ' <small>목돈 빼고</small>' : ''}</span><button class="chip sm" data-act="setMonth">${limit ? '예산 고치기' : '예산 정하기'}</button></div>
+    <div class="now-top"><span>${M}월 실지출${lumpOn() || instIds().size ? ` <small>${[lumpOn() ? '목돈' : '', instIds().size ? '할부금' : ''].filter(Boolean).join('·')} 빼고</small>` : ''}</span><button class="chip sm" data-act="setMonth">${limit ? '예산 고치기' : '예산 정하기'}</button></div>
     ${lumpLine}
     <div class="now-amt"><b class="num ${limit && spent > limit ? 'exp' : ''}">${won(spent)}</b>${limit ? `<span class="mut num"> / ${won(limit)}</span>` : ''}</div>
     ${limit ? pbar(spent, limit, p?.current ? p.total.expected : null, p?.total?.status || (spent > limit ? 'over' : 'track')) : ''}
@@ -286,7 +303,7 @@ export function setMonth(ui) {
   sheet(`${M}월 실지출 예산`, (body, close) => {
     const draw = () => {
       body.innerHTML = `<div class="form">
-        <p class="note">${lumpOn() ? '목돈 예산에 넣은 분류와 큰 일회성 지출은 빼고, ' : ''}할부금 같은 고정비까지 포함해서 한 달에 쓸 돈이에요. 정하면 다음 달에도 그대로 이어져요.</p>
+        <p class="note">${lumpOn() ? '목돈 예산에 넣은 분류와 큰 일회성 지출은 빼고, ' : ''}할부금은 따로 보고, 관리비·보험료 같은 고정비까지 포함해서 한 달에 쓸 돈이에요. 정하면 다음 달에도 그대로 이어져요.</p>
         <div class="field"><label>${M}월 예산</label><input inputmode="numeric" data-amt value="${amount || ''}" placeholder="예: 3500000"></div>
         <div class="chips">${QUICK.map((v) => `<button class="chip sm ${v === amount ? 'on' : ''}" data-v="${v}">${mw(v)}</button>`).join('')}</div>
         ${catSum ? `<p class="note">분류별 예산 ${mw(catSum)}은 그대로 두고 남는 금액이 그 밖의 분류 예산이 돼요. 이보다 적게 정하면 분류별 예산도 같은 비율로 줄여요.</p>` : ''}

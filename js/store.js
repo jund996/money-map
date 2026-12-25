@@ -2,7 +2,7 @@
 import * as db from './db.js';
 import { uid, todayYmd, daysInMonth, pad2 } from './util.js';
 import { balances, learnCategories } from './calc.js';
-import { excluded, BIG_DEFAULT } from './real.js';
+import { excluded, installments, BIG_DEFAULT } from './real.js';
 import { smsBalances, balanceAfter } from './networth.js';
 
 export const DEFAULT_SETTINGS = {
@@ -51,10 +51,17 @@ export function derived() {
 export const isCardGroup = (g) => !!g && (g.kind === 'card' || /카드/.test(g.name || ''));
 export const isCardAsset = (a) => !!a && isCardGroup(derived().groupById.get(a.groupId));
 
+/** Installment payments (a car on 할부): kept apart from the monthly budget and from 목돈 (see real.js). */
+export function instIds() {
+  const d = derived();
+  if (!d.inst) d.inst = installments(shownTx(), { catName });
+  return d.inst;
+}
+
 /** Entries that 실제 지출 보기 leaves out (see real.js). */
 export function realOut() {
   const d = derived();
-  if (!d.realOut) d.realOut = excluded(shownTx(), { big: state.settings.realBig ?? BIG_DEFAULT, regular: state.settings.coach?.fixed || [] });
+  if (!d.realOut) d.realOut = excluded(shownTx(), { big: state.settings.realBig ?? BIG_DEFAULT, regular: state.settings.coach?.fixed || [], inst: instIds() });
   return d.realOut;
 }
 /** Whether a screen ('ledger' | 'stats' | 'budget') shows real spending. */
@@ -88,13 +95,15 @@ export function shownTx() {
 export function viewTx(screen) {
   const real = realOn(screen);
   const lump = screen === 'budget' && lumpOn();
-  if (!real && !lump) return shownTx();
+  // The budget screen leaves installment payments out: they are a fixed amount owed, not spending to budget.
+  const inst = screen === 'budget' ? instIds() : null;
+  if (!real && !lump && !(inst && inst.size)) return shownTx();
   const d = derived();
-  const ck = `tx${real ? 'R' : ''}${lump ? 'L' : ''}`;
+  const ck = `tx${real ? 'R' : ''}${lump ? 'L' : ''}${inst ? 'I' : ''}`;
   if (!d[ck]) {
     const x = real ? realOut() : new Map();
     const cats = lump ? lumpCats() : new Set();
-    d[ck] = shownTx().filter((e) => !x.has(e.id) && !(e.type === 'expense' && cats.has(e.categoryId || 'none')));
+    d[ck] = shownTx().filter((e) => !x.has(e.id) && !(inst && inst.has(e.id)) && !(e.type === 'expense' && cats.has(e.categoryId || 'none')));
   }
   return d[ck];
 }
