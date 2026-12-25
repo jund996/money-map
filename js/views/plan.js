@@ -8,6 +8,7 @@ import { findRegular, START_WORDS, LOAN_WORDS } from '../fixed.js';
 import { loanRows, payoff, METHODS } from '../loans.js';
 import { cardPlan } from '../cardplan.js';
 import { goalStatus } from '../goals.js';
+import { giftStatus, MINOR_LIMIT } from '../gift.js';
 import { investSummary, OWNER } from '../invest.js';
 import { isCardAsset } from '../store.js';
 
@@ -320,6 +321,59 @@ function goalEdit(old, kind = '') {
       if (!g.assets.length && !g.invest.length) return toast('계좌를 하나 이상 골라 주세요');
       await store.saveSettings({ goals: [...goals().filter((y) => y.id !== g.id), g] });
       close(); toast('목표를 저장했어요');
+    };
+  }, { full: true });
+}
+
+// ---- 딸 증여 한도 ----
+const childAccs = () => (state.invest?.accounts || []).filter((a) => a.owner === 'daughter');
+const gSet = () => state.settings.gift || null;
+const ymd2 = (s) => `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일`;
+
+export function giftCard() {
+  const g = gSet();
+  if (!g) {
+    if (!childAccs().length) return '';
+    return `<div class="card asset-group" data-act="gift"><div class="li"><div class="l">딸 증여 한도를 챙겨 볼까요?<div class="s">미성년 자녀는 부모에게 10년 동안 ${man(MINOR_LIMIT)}원까지 증여세 없이 받을 수 있어요. 지금까지 준 돈만 한 번 넣으면 그 뒤로는 딸 계좌에 들어간 돈을 저절로 더해요.</div></div><div class="r">›</div></div></div>`;
+  }
+  const st = giftStatus(g, store.shownTx(), state.invest, childAccs().map((a) => a.id), todayYmd());
+  return `<div class="card asset-group" data-act="gift"><div class="grp-head"><span>딸 증여 한도</span><span class="num">${man(st.used)} / ${man(MINOR_LIMIT)}</span></div>
+    <div class="li"><div class="l">${st.over ? `한도를 ${won(st.over)}원 넘었어요` : `${man(st.left)}원 더 줄 수 있어요`}${pbar(st.used, MINOR_LIMIT, st.over ? 'bad' : st.left < 2_000_000 ? 'warn' : '')}<div class="s" style="margin-top:4px">${esc(`${ymd2(st.start)}부터 ${ymd2(st.end)}까지 10년 한도`)}</div></div><div class="r">›</div></div></div>`;
+}
+
+export function giftSheet() {
+  sheet('딸 증여 한도', (body, close) => {
+    const g = gSet();
+    const accs = childAccs();
+    const inv = investSummary(state.invest);
+    const paidIn = (inv?.accounts || []).filter((a) => a.owner === 'daughter').reduce((s, a) => s + (Number(a.cost) || a.holdings.reduce((t, h) => t + (Number(h.cost) || 0), 0)), 0);
+    const st = g ? giftStatus(g, store.shownTx(), state.invest, accs.map((a) => a.id), todayYmd()) : null;
+    const assets = state.assets.filter((a) => a.status !== 'archived' && !isCardAsset(a));
+    body.innerHTML = `${st ? `<div class="sumstrip num">
+        <div><div class="k">준 돈</div><div class="v">${won(st.used)}</div></div>
+        <div><div class="k">남은 한도</div><div class="v ${st.over ? 'exp' : 'inc'}">${won(st.left)}</div></div></div>
+      <div class="card"><div class="li"><div class="l">처음에 넣은 금액<div class="s">${md(g.asOf)}까지 준 돈</div></div><div class="r num">${won(st.before)}</div></div>
+        ${st.gifts.slice(-10).reverse().map((x) => `<div class="li"><div class="l">${md(x.date)} ${esc(x.what)}</div><div class="r num">${won(x.amount)}</div></div>`).join('')}
+        ${st.gifts.length ? '' : '<div class="li"><div class="l"><div class="s">그 뒤로 들어간 돈은 아직 없어요.</div></div></div>'}</div>` : ''}
+      <div class="form"><div class="fields">
+        <div class="field"><label>지금까지 준 돈</label><input class="num" inputmode="numeric" data-f="before" value="${g ? g.before : ''}" placeholder="${paidIn ? `딸 계좌 매입금액 ${won(paidIn)}` : '예: 5,000,000'}"></div>
+        <div class="field"><label>처음 준 날</label><input type="date" data-f="start" value="${esc(g?.start || '')}"></div>
+        <div class="field"><label>딸 통장</label><div>${assets.map((a) => `<label class="chip" style="display:inline-block;margin:2px"><input type="checkbox" data-as="${esc(a.id)}" ${(g?.assets || []).includes(a.id) ? 'checked' : ''}> ${esc(a.name)}</label>`).join('') || '<span class="s">없음</span>'}</div></div>
+        <div class="field"><label>더 찾을 말</label><input data-f="words" value="${esc(g?.words || '')}" placeholder="예: 세뱃돈 (쉼표로 여러 개)"></div></div>
+        ${paidIn && !g ? `<button class="btn ghost" data-fill>딸 투자 계좌 매입금액 ${won(paidIn)}원으로 채우기</button>` : ''}
+        <button class="btn" data-save>저장</button>
+        <p class="note">미성년 자녀가 부모에게 받는 돈은 10년 동안 합쳐 ${man(MINOR_LIMIT)}원까지 증여세가 없어요. 아빠와 엄마가 준 돈은 한 사람이 준 것처럼 합쳐 세요(국세청 상속·증여 세금상식). 10년은 처음 준 날부터 세요. 저장한 날 다음 날부터는 딸 통장으로 들어간 이체, 내용이나 메모에 "증여"(또는 더 찾을 말)가 있는 내역, 체결 알림으로 본 딸 투자 계좌에 새로 넣은 돈을 저절로 더해요. 계좌 안에서 생긴 수익과 배당은 준 돈이 아니라서 세지 않아요. 지금까지 준 돈을 모르면 딸 계좌의 매입금액이 가까운 값이에요.</p></div>`;
+    body.querySelector('[data-fill]')?.addEventListener('click', () => { body.querySelector('[data-f="before"]').value = paidIn; });
+    body.querySelector('[data-save]').onclick = async () => {
+      const before = parseAmount(body.querySelector('[data-f="before"]').value || '0');
+      if (!Number.isFinite(before) || before < 0) return toast('지금까지 준 돈을 넣어 주세요 (없으면 0)');
+      const next = {
+        before, asOf: g?.asOf || todayYmd(), start: body.querySelector('[data-f="start"]').value || g?.start || undefined,
+        assets: [...body.querySelectorAll('[data-as]:checked')].map((c) => c.dataset.as),
+        words: body.querySelector('[data-f="words"]').value.trim() || undefined,
+      };
+      await store.saveSettings({ gift: next });
+      close(); toast('저장했어요');
     };
   }, { full: true });
 }
