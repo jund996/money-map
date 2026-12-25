@@ -10,7 +10,7 @@ import { allocation, leanNote, KINDS } from '../alloc.js';
 import { rebalance, DEFAULT_BAND } from '../rebalance.js';
 import { divPlan } from '../divs.js';
 import { compare, backtest, kindStats } from '../simulate.js';
-import { riskLimits, feeCheck, etfPlan, PRESETS, RISK_LIMIT } from '../investplan.js';
+import { riskLimits, feeCheck, etfPlan, PRESETS, RISK_LIMIT, recommendMix, HORIZONS, DROPS } from '../investplan.js';
 import { FEES_AS_OF } from '../etfs.js';
 import { eok, wa } from './assets.js';
 import { pensionCard, pensionSheet, giftCard, giftSheet } from './plan.js';
@@ -102,7 +102,7 @@ function rebalCard(inv) {
   if (!a.total) return '';
   if (!rb) {
     return `<div class="card asset-group" data-act="rebal"><div class="grp-head"><span>리밸런싱 제안</span><span class="r">›</span></div>
-      <div class="li"><div class="l">목표 비중을 정하면 무엇을 얼마나 줄이고 늘릴지, 어떤 ETF가 맞는지 알려 드려요<div class="s">성장형·균형형·안정형 예시에서 골라 시작할 수 있어요.</div></div></div></div>`;
+      <div class="li"><div class="l">목표 비중을 정하면 무엇을 얼마나 줄이고 늘릴지, 어떤 ETF가 맞는지 알려 드려요<div class="s">질문 두 개에 답하면 목표 비중을 추천해 드려요.</div></div></div></div>`;
   }
   const big = [...rb.rows].filter((r) => r.off).sort((x, y) => Math.abs(y.gap) - Math.abs(x.gap))[0];
   const line = rb.off
@@ -136,11 +136,64 @@ function rebalSheet() {
       if (!inv) return;
       const { a, rb } = rebalState(inv);
       body.innerHTML = `<div class="card" style="padding:10px 12px">${allocBar(a)}<div class="al-legend">${a.kinds.filter((k) => k.amount > 0).map((k) => `<span><b class="al-dot al-${k.id}"></b>${k.name} ${pct0(k.share)}</span>`).join('')}</div></div>
-        ${etfPlanHtml(inv, rb)}${rebalanceHtml(a)}${riskHtml(inv)}`;
+        ${recHtml(inv, a)}${etfPlanHtml(inv, rb)}${rebalanceHtml(a)}${riskHtml(inv)}`;
       wireRebalance(body, draw);
+      wireRec(body, inv, a, draw);
     };
     draw();
   }, { full: true });
+}
+
+// ---- 목표 비중 추천 ----
+const profile = () => state.settings.riskProfile || {};
+function recOf(inv, a) {
+  const p = profile();
+  if (!p.horizon || !p.drop) return null;
+  const accs = myAccounts(inv);
+  const investTotal = accs.reduce((s, x) => s + x.holdings.reduce((t, h) => t + (h.elsewhere ? 0 : h.worth || 0), 0), 0);
+  return recommendMix(p, accs, a.total - investTotal);
+}
+const sameTarget = (x, y) => !!x && !!y && KINDS.every((k) => Math.round(Number(x[k.id]) || 0) === Math.round(Number(y[k.id]) || 0));
+
+function recHtml(inv, a) {
+  const p = profile();
+  const seg = (q, list) => `<div class="seg" style="margin-top:6px">${list.map((o) => `<button data-q="${q}" data-v="${o.id}" class="${p[q] === o.id ? 'on' : ''}">${o.name}</button>`).join('')}</div>`;
+  const rec = recOf(inv, a);
+  let out = '';
+  if (rec) {
+    const bar = { kinds: KINDS.map((k) => ({ id: k.id, name: k.name, amount: rec.t[k.id], share: rec.t[k.id] / 100 })) };
+    const m = state.invest?.market;
+    const from = Object.fromEntries(a.kinds.map((k) => [k.id, k.share]));
+    const years = compareYears();
+    const mc = m ? compare(m, from, rec.t, { years, paths: 1000 }) : null;
+    const saved = sameTarget(allocTarget(), rec.t);
+    out = `<div class="li"><div class="l"><b>추천: 주식 ${rec.stock} · 채권 ${rec.t.bond} · 현금 ${rec.t.cash}</b>
+        <div style="margin-top:6px">${allocBar(bar)}</div>
+        <div class="al-legend">${bar.kinds.filter((k) => k.amount > 0).map((k) => `<span><b class="al-dot al-${k.id}"></b>${k.name} ${k.amount}%</span>`).join('')}</div>
+        <div class="s" style="margin-top:6px">${rec.reasons.map(esc).join('<br>')}</div>
+        ${mc ? `<div class="s" style="margin-top:6px">${years}년 뒤 중간값: 추천 비중(1년마다 맞추기) ${eok(mc.rebal.median * a.total)} · 지금 그대로 ${eok(mc.hold.median * a.total)}. 도중 최대 하락: ${(mc.rebal.mdd * 100).toFixed(0)}% · ${(mc.hold.mdd * 100).toFixed(0)}%.</div>` : ''}
+      </div></div>
+      <div class="form">${saved ? '<button class="btn ghost" data-cmp>이 비중으로 비교 차트 보기</button>' : '<button class="btn" data-recsave>이 비중을 목표로 정하기</button>'}</div>`;
+  }
+  return `<div class="card"><h3>목표 비중 추천받기 <span class="h3-note">참고용</span></h3>
+    <div class="li"><div class="l">이 돈을 쓸 때까지 남은 기간${seg('horizon', HORIZONS)}</div></div>
+    <div class="li"><div class="l">한 번에 얼마나 떨어져도 팔지 않고 버틸 수 있나요?${seg('drop', DROPS)}</div></div>
+    ${out || '<div class="li"><div class="l"><div class="s">두 질문에 답하면 바로 추천 비중이 나와요.</div></div></div>'}
+    <div class="li"><div class="l"><div class="s">흔히 쓰는 기준(기간이 길수록, 하락을 잘 견딜수록 주식을 늘림)으로 계산한 참고용이에요. 소득, 다른 자산, 연금을 받을 시기까지 보는 맞춤 투자 조언은 아니에요.</div></div></div></div>`;
+}
+function wireRec(body, inv, a, draw) {
+  body.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', async () => {
+    await store.saveSettings({ riskProfile: { ...profile(), [b.dataset.q]: b.dataset.v } });
+    draw();
+  }));
+  body.querySelector('[data-recsave]')?.addEventListener('click', async () => {
+    const rec = recOf(inv, a);
+    if (!rec) return;
+    await store.saveSettings({ allocTarget: { ...rec.t, band: allocTarget()?.band ?? DEFAULT_BAND } });
+    toast('추천 비중을 목표로 정했어요');
+    draw();
+  });
+  body.querySelector('[data-cmp]')?.addEventListener('click', () => compareSheet());
 }
 
 // ---- 리밸런싱 하면 / 안 하면 ----

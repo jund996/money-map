@@ -67,3 +67,14 @@ test('etfPlan names held products to trim and ETFs to add', () => {
   assert.equal(p.sell[0].items[0].name, 'ACE 미국S&P500');
   assert.ok(p.buy.find((b) => b.id === 'bond').picks.length > 0);
 });
+
+test('recommended mix follows the answers and the DC·IRP limit', async () => {
+  const { recommendMix } = await import('../js/investplan.js');
+  const dc = { id: 'x', name: '퇴직연금 DC', kind: '퇴직연금DC', holdings: [{ type: 'stock', code: '360200', name: 'ACE 미국S&P500', worth: 1000 }] };
+  const a = recommendMix({ horizon: 'h30', drop: 'd30' }, [dc]);
+  assert.equal(a.stock, 85); // 70% + 30% × half in 채권혼합
+  assert.equal(a.t.kr + a.t.us + a.t.world + a.t.bond + a.t.cash, 100);
+  const b = recommendMix({ horizon: 'h5', drop: 'd10' }, [dc]);
+  assert.equal(b.stock, 20);
+  assert.equal(b.t.cash, 10);
+});

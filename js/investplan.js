@@ -75,3 +75,42 @@ export const PRESETS = [
   { id: 'stable', name: '안정형', note: '주식 40 · 채권 50 · 현금 10', t: { kr: 10, us: 20, world: 10, bond: 50, cash: 10 } },
 ];
 export const kindName = (id) => KINDS.find((k) => k.id === id)?.name || id;
+
+// ---- 목표 비중 추천 ----
+export const HORIZONS = [
+  { id: 'h5', name: '5년 안', say: '5년 안에 쓸 돈이면', stock: 30 },
+  { id: 'h10', name: '5~10년', say: '5~10년 뒤에 쓸 돈이면', stock: 50 },
+  { id: 'h20', name: '10~20년', say: '10~20년 뒤에 쓸 돈이면', stock: 65 },
+  { id: 'h30', name: '20년 넘게', say: '20년 넘게 둘 돈이면', stock: 75 },
+];
+export const DROPS = [
+  { id: 'd10', name: '10%까지', adj: -15 },
+  { id: 'd20', name: '20%까지', adj: 0 },
+  { id: 'd30', name: '30% 넘어도', adj: 10 },
+];
+const STOCK_SPLIT = { us: 0.55, kr: 0.25, world: 0.2 }; // 주식 안에서: 미국 중심, 국내와 그 밖의 해외로 나눔
+
+/**
+ * A suggested 목표 비중 from two answers (how long until the money is needed, how big a fall is bearable),
+ * held within what the accounts allow: DC·IRP keep 위험자산 at 70%, and with 채권혼합 ETF (about half stocks) in the rest
+ * they reach about 85% stocks. accounts: the user's own (investSummary); extra: other money in the mix (bank balances). Returns { t, stock, cap, reasons }.
+ */
+export function recommendMix(answers, accounts, extra = 0) {
+  const h = HORIZONS.find((x) => x.id === answers?.horizon) || HORIZONS[2];
+  const d = DROPS.find((x) => x.id === answers?.drop) || DROPS[1];
+  let stock = Math.max(20, Math.min(90, h.stock + d.adj));
+  const value = (a) => a.holdings.reduce((s, x) => s + (x.elsewhere ? 0 : x.worth || 0), 0);
+  const retire = riskLimits(accounts).reduce((s, l) => s + l.value, 0);
+  const total = accounts.reduce((s, a) => s + value(a), 0) + Math.max(0, extra); // extra: bank money counted in 자산 배분
+  const cap = total ? Math.floor(((retire * (RISK_LIMIT + (1 - RISK_LIMIT) * 0.5) + (total - retire)) / total) * 100) : 100;
+  const reasons = [`${h.say} 주식 ${h.stock}% 안팎이 흔한 출발점이에요.`];
+  if (d.adj < 0) reasons.push(`한 번에 10%까지만 버틸 수 있다고 해서 주식을 ${-d.adj}%p 줄였어요.`);
+  if (d.adj > 0) reasons.push(`30% 넘게 떨어져도 버틸 수 있다고 해서 주식을 ${d.adj}%p 늘렸어요.`);
+  if (stock > cap) { stock = cap; reasons.push(`퇴직연금(DC·IRP)은 주식형 70%까지라 채권혼합 ETF를 써도 전체 주식은 약 ${cap}%까지예요.`); }
+  const cash = h.id === 'h5' ? 10 : 5;
+  const bond = 100 - stock - cash;
+  const t = { kr: Math.round(stock * STOCK_SPLIT.kr), us: 0, world: Math.round(stock * STOCK_SPLIT.world), bond, cash };
+  t.us = stock - t.kr - t.world;
+  reasons.push('주식은 미국 55 · 국내 25 · 그 밖의 해외 20으로 나눠 한 나라에 쏠리지 않게 했어요. 나머지는 채권과 현금이에요.');
+  return { t, stock, cap, reasons, horizon: h.id, drop: d.id };
+}
