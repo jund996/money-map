@@ -18,7 +18,7 @@ export function man(v) {
   const m = Math.round(Math.abs(v) / 1000) / 10;
   return `${v < 0 ? '-' : ''}${m.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만`;
 }
-const pbar = (v, max, cls = '') => `<div class="pbar ${cls}"><i style="width:${Math.min(100, max ? (v / max) * 100 : 0).toFixed(1)}%"></i></div>`;
+const pbar = (v, max, cls = '') => `<div class="pbar ${cls}"><i style="width:${Math.max(0, Math.min(100, max ? (v / max) * 100 : 0)).toFixed(1)}%"></i></div>`;
 
 // ---- 연금 세액공제 한도 ----
 const rateKey = () => state.settings.pensionRate || null;
@@ -291,7 +291,8 @@ export function goalsSheet() {
 function goalEdit(old, kind = '') {
   const inv = investSummary(state.invest);
   const accs = inv?.accounts || [];
-  const assets = state.assets.filter((a) => a.status !== 'archived' && a.status !== 'hidden' && !isCardAsset(a));
+  // Savings sit in accounts with money in them: cards, loans and other debts are left out.
+  const assets = state.assets.filter((a) => a.status !== 'archived' && a.status !== 'hidden' && !isCardAsset(a) && !LOAN_WORDS.test(a.name) && !/할부|캐피탈/.test(a.name) && (derived().balances.get(a.id) || 0) >= 0);
   const x = old || {
     name: kind === 'trip' ? '여행' : kind === 'edu' ? '딸 교육자금' : '',
     assets: kind === 'trip' ? assets.filter((a) => /여행/.test(a.name)).map((a) => a.id) : [],
