@@ -46,3 +46,12 @@ test('an installment stays in: named as one, or the same content in two months',
   assert.equal(x.get('gift').why, 'big');
   assert.ok(!x.has('ins1') && !x.has('p1') && !x.has('p2'));
 });
+
+test('a big payment under a lender name stays in', () => {
+  const x = excluded([
+    tx('l1', 'expense', 1490000, '2026-12-23', { categoryId: 'car', content: '가나캐피탈' }),
+    tx('l2', 'expense', 1490000, '2026-12-23', { categoryId: 'y', content: '물건' }),
+  ], { big: 1000000 });
+  assert.ok(!x.has('l1'));
+  assert.equal(x.get('l2').why, 'big');
+});

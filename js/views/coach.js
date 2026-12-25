@@ -319,7 +319,7 @@ export function coachView(ui) {
   const k = ymKey(ui.year, ui.month), nowK = ymKey(now.year, now.month);
   const next = shiftMonth(now.year, now.month, 1);
   const hasTotal = budgets.some((b) => !b.categoryId);
-  const due = steadyDue({ tx: viewTx('budget'), year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), fixed: ctx.fixed });
+  const due = steadyDue({ tx: viewTx('budget'), all: shownTx(), catName, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), fixed: ctx.fixed });
   const p = hasTotal ? pace({ mx: ctx.mx, h: ctx.h, year: ui.year, month: ui.month, startDay: ctx.sd, today: todayYmd(), budgets, fixed: ctx.fixed, tx: viewTx('budget'), due }) : null;
   const top = nowCard(ui, ctx, bf, p);
   const buttons = `<div class="form"><button class="btn" data-act="autoBudget">${M}월 예산 자동으로 짜기</button>

@@ -7,11 +7,33 @@ export const PAIR_DAYS = 120;
 export const BIG_DEFAULT = 1000000;
 // Words that mark a big expense as a regular payment (an installment, rent, a loan), not a one-off.
 export const STEADY_WORDS = /할부|월세|관리비|대출|보험료|적금|상환/;
+// A lender or an installment in a description: a bank notification names the lender (○○캐피탈), not 할부.
+export const LENDER_WORDS = /할부|대출|상환|캐피탈|커머셜|파이낸셜|오토론|렌탈/;
 
 /** Content without digits, spaces or marks: '할부금 3/36회' and '할부금 4/36회' match. */
 export const normText = (s) => (s || '').replace(/[\d\s\-_.,/()[\]#*~:]+/g, '').toLowerCase();
 
 const dayGap = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
+
+/**
+ * Whether entry `n` (an expense or a transfer) looks like another payment of the same regular one as `e`
+ * (paid in an earlier month): the same description, the same repeat item, or an amount within 15%
+ * that is also in the same category or a fixed one, or names a lender or installment;
+ * or, for 300,000 or more, an amount within 1% whatever it is called.
+ * Used to tell that a monthly installment already went out this month though it was saved differently.
+ */
+export function samePayment(e, n, { fixed = new Set(), catName = () => '' } = {}) {
+  if (!n || n.id === e.id || !(n.amount > 0) || (n.type !== 'expense' && n.type !== 'transfer')) return false;
+  const t = normText(e.content);
+  if (t.length >= 2 && normText(n.content) === t) return true;
+  if (e.recurringId && n.recurringId === e.recurringId) return true;
+  const diff = Math.abs(n.amount - e.amount);
+  if (diff <= e.amount * 0.01 && e.amount >= 300000) return true;
+  if (diff > e.amount * 0.15) return false;
+  if (n.type === 'expense' && (n.categoryId || 'none') === (e.categoryId || 'none')) return true;
+  if (n.type === 'expense' && n.categoryId && fixed.has(n.categoryId)) return true;
+  return LENDER_WORDS.test(`${n.content || ''} ${n.memo || ''} ${n.categoryId ? catName(n.categoryId) : ''}`);
+}
 
 /**
  * Entries to leave out: Map id -> { why: 'back' | 'big' | 'mark', pairId? }.
@@ -73,9 +95,14 @@ export function excluded(tx, { big = BIG_DEFAULT, regular = [] } = {}) {
         if (list.some((o) => o.date.slice(0, 7) !== m && Math.abs(o.amount - e.amount) <= e.amount * 0.15)) repeating.add(e.id);
       }
     }
+    // A big payment named as an installment or a loan (a lender's name from a notification too) is regular,
+    // and so is one of about the same amount in the same category in another month.
+    const words = (e) => STEADY_WORDS.test(`${e.content || ''} ${e.memo || ''}`) || LENDER_WORDS.test(`${e.content || ''} ${e.memo || ''}`);
+    const named = tx.filter((e) => e.type === 'expense' && e.amount >= big * 0.9 && words(e));
+    const pairsNamed = (e) => named.some((o) => o.id !== e.id && (o.categoryId || 'none') === (e.categoryId || 'none') && o.date.slice(0, 7) !== e.date.slice(0, 7) && Math.abs(o.amount - e.amount) <= o.amount * 0.05);
     for (const e of tx) {
       if (e.type !== 'expense' || e.amount < big || !free(e) || steady.has(e.categoryId || 'none')) continue;
-      if (repeating.has(e.id) || STEADY_WORDS.test(`${e.content || ''} ${e.memo || ''}`)) continue;
+      if (repeating.has(e.id) || words(e) || pairsNamed(e)) continue;
       out.set(e.id, { why: 'big' });
     }
   }

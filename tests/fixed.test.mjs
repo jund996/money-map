@@ -108,3 +108,14 @@ test('a car installment paid once last month counts as a new fixed cost', () => 
   // A one-off shop payment is not taken for a new fixed cost.
   assert.equal(findRegular([ex('2026-12-01', 50000, '마트')], { today: '2026-12-21' }).items.length, 0);
 });
+
+test('an installment paid this month under the lender name is not listed as still to come', () => {
+  const tx = [
+    ...months('2026-09', 3, 23, 1490000, '테스트차 할부금', { categoryId: 'none' }),
+    ex('2026-12-23', 1490000, '가나캐피탈', { categoryId: 'car' }),
+  ];
+  const before = findRegular(tx.slice(0, 3), { today: '2026-12-25' });
+  assert.equal(before.upcoming.length, 1);
+  const r = findRegular(tx, { today: '2026-12-25' });
+  assert.ok(!r.upcoming.some((x) => x.name === '테스트차 할부금'));
+});

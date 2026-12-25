@@ -1,6 +1,6 @@
 // 고정지출·구독: payments that come back every month (or every year), found from past entries. Pure functions, no DOM.
 import { parseYmd, addDays, ymd } from './util.js';
-import { normText } from './real.js';
+import { normText, samePayment } from './real.js';
 
 /** Names that mark a subscription. */
 export const SUB_WORDS = /넷플릭스|netflix|유튜브|youtube|디즈니|disney|티빙|tving|웨이브|wavve|왓챠|watcha|쿠팡플레이|와우|멜론|melon|지니뮤직|플로|스포티파이|spotify|애플|apple|icloud|아이클라우드|구글|google|chatgpt|openai|claude|anthropic|노션|notion|어도비|adobe|microsoft|마이크로소프트|네이버플러스|멤버십|구독|정기결제|밀리의서재|리디|윌라|듀오링고|닌텐도|playstation|xbox/i;
@@ -192,7 +192,20 @@ export function findRegular(tx, { today, catName = () => '', assetName = () => '
   // Due in today's calendar month and not recorded yet this month (late == its day has passed).
   const ym = today.slice(0, 7);
   const dueNow = (x) => (x.missed.find((d) => d.slice(0, 7) === ym) || (x.next.slice(0, 7) === ym ? x.next : null));
-  const upcoming = on.filter((x) => x.last.slice(0, 7) !== ym && dueNow(x))
+  // A payment this month saved another way (the lender's name from a notification, another category,
+  // a transfer) is the same one, so it isn't still to come.
+  const byId = new Map(tx.map((e) => [e.id, e]));
+  const thisMonth = tx.filter((e) => e.date && e.date.slice(0, 7) === ym && e.date <= today && (e.type === 'expense' || e.type === 'transfer'));
+  // Entries of another regular payment already found stay with it; a just-started one (fresh) may be this one renamed.
+  const claimed = new Set(on.filter((x) => !x.fresh).flatMap((x) => x.ids));
+  const paidAnother = (x) => {
+    const lastE = byId.get(x.ids[x.ids.length - 1]) || { id: null, content: x.name, amount: x.amount, categoryId: x.categoryId };
+    const ref = { ...lastE, amount: x.amount };
+    const n = thisMonth.find((e) => !claimed.has(e.id) && samePayment(ref, e, { catName }));
+    if (n) claimed.add(n.id);
+    return !!n;
+  };
+  const upcoming = on.filter((x) => x.last.slice(0, 7) !== ym && dueNow(x) && !paidAnother(x))
     .map((x) => ({ ...x, next: dueNow(x), late: dueNow(x) < today })).sort((a, b) => (a.next < b.next ? -1 : 1));
   return { items: shown, hidden, monthly: sum(on), sub: sum(on.filter((x) => x.kind === 'sub')), fixed: sum(on.filter((x) => x.kind === 'fixed')), upcoming };
 }

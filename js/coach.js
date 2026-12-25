@@ -1,6 +1,6 @@
 // 예산 코치: pace, month-end forecast and suggested budgets from past spending. Pure functions, no DOM.
 import { periodOf, periodRange, shiftMonth, parseYmd, addDays } from './util.js';
-import { STEADY_WORDS, normText } from './real.js';
+import { STEADY_WORDS, normText, samePayment } from './real.js';
 
 export const LEVELS = [
   { k: 'hard', label: '바짝 절약', cut: 0.2, desc: '변동 지출을 평소보다 20% 줄여요' },
@@ -162,21 +162,32 @@ export function suggest(h, level, fixed, extra = new Map()) {
  * Regular payments (an installment, a loan, rent: STEADY_WORDS in the content or memo, 50,000 or more)
  * that went out last month but not yet this month, in a category not already counted as fixed.
  * Only for the month in progress. Returns [{ categoryId, content, amount, day }].
+ * `all`: every entry, for telling what already went out this month (the screen's own list may leave out
+ * a big payment, or the payment may be a transfer); defaults to `tx`.
+ * A payment this month counts as the same one when samePayment says so (another description from a
+ * notification, another category, a fixed category); each one stands for one payment at most.
  */
-export function steadyDue({ tx, year, month, startDay, today, fixed = new Set() }) {
+export function steadyDue({ tx, all = tx, year, month, startDay, today, fixed = new Set(), catName = () => '' }) {
   const r = periodRange(year, month, startDay);
   if (today < r.start || today > r.end) return [];
   const prev = shiftMonth(year, month, -1);
   const pr = periodRange(prev.year, prev.month, startDay);
-  const now = tx.filter((e) => e.type === 'expense' && e.date >= r.start && e.date <= r.end);
+  const now = all.filter((e) => (e.type === 'expense' || e.type === 'transfer') && e.date >= r.start && e.date <= r.end);
+  const last = tx.filter((e) => e.type === 'expense' && e.date >= pr.start && e.date <= pr.end && e.amount >= 50000
+    && !fixed.has(e.categoryId || 'none') && STEADY_WORDS.test(`${e.content || ''} ${e.memo || ''}`));
+  const used = new Set();
+  const take = (e, test) => {
+    const n = now.find((x) => !used.has(x.id) && test(x));
+    if (n) used.add(n.id);
+    return !!n;
+  };
   const out = [];
-  for (const e of tx) {
-    if (e.type !== 'expense' || e.date < pr.start || e.date > pr.end || e.amount < 50000) continue;
-    if (fixed.has(e.categoryId || 'none') || !STEADY_WORDS.test(`${e.content || ''} ${e.memo || ''}`)) continue;
-    const t = normText(e.content);
-    const paid = now.some((n) => (t.length >= 2 && normText(n.content) === t)
-      || ((n.categoryId || 'none') === (e.categoryId || 'none') && Math.abs(n.amount - e.amount) <= e.amount * 0.15));
-    if (!paid) out.push({ categoryId: e.categoryId || 'none', content: e.content || '', amount: e.amount, day: Number(e.date.slice(8, 10)) });
+  // Closest matches first: the same description, then by amount and category.
+  const exact = (e) => (x) => normText(e.content).length >= 2 && normText(x.content) === normText(e.content);
+  const pending = last.filter((e) => !take(e, exact(e)));
+  for (const e of pending) {
+    if (take(e, (x) => samePayment(e, x, { fixed, catName }))) continue;
+    out.push({ categoryId: e.categoryId || 'none', content: e.content || '', amount: e.amount, day: Number(e.date.slice(8, 10)) });
   }
   return out;
 }
@@ -196,6 +207,8 @@ export function steadyLast({ tx, year, month, startDay }) {
 }
 
 export function pace({ mx, h, year, month, startDay, today, budgets, fixed, tx, due = [] }) {
+  // A fixed category already counts at its budget (or its recent month), so a payment still to come in it is in there.
+  due = due.filter((d) => !fixed.has(d.categoryId || 'none'));
   const r = periodRange(year, month, startDay);
   const k = ymKey(year, month);
   const totalDays = days(r.start, r.end);

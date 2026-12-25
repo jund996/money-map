@@ -111,3 +111,32 @@ test('a regular payment that went out last month but not yet this month is in th
   assert.ok(p1.total.forecast >= p0.total.forecast + 1490000 - (h.usual.get('car') || 0) - 1);
   assert.ok(p1.total.todayLimit < p0.total.todayLimit);
 });
+
+test('an installment already paid this month under another name or category is not still to come', async () => {
+  const { steadyDue, pace, monthlyExpense, history } = await import('../js/coach.js');
+  const last = { id: 'a', type: 'expense', amount: 1490000, date: '2026-11-23', categoryId: 'none', content: '테스트차 할부금' };
+  const base = { year: 2026, month: 12, startDay: 1, today: '2026-12-25' };
+  // Saved from a notification under the lender's name, in another category.
+  const lender = { id: 'b', type: 'expense', amount: 1490000, date: '2026-12-23', categoryId: 'car', content: '가나캐피탈' };
+  assert.equal(steadyDue({ ...base, tx: [last, lender] }).length, 0);
+  // The amount changed a little and it is in a category marked fixed.
+  const fixedCat = { id: 'c', type: 'expense', amount: 1380000, date: '2026-12-23', categoryId: 'car', content: '자동이체' };
+  assert.equal(steadyDue({ ...base, tx: [last, fixedCat], fixed: new Set(['car']) }).length, 0);
+  // The screen's own list left it out; every entry still shows it went out.
+  assert.equal(steadyDue({ ...base, tx: [last], all: [last, lender] }).length, 0);
+  // A different payment of another amount in another category doesn't count as it.
+  const other = { id: 'd', type: 'expense', amount: 300000, date: '2026-12-10', categoryId: 'food', content: '장보기' };
+  assert.equal(steadyDue({ ...base, tx: [last, other] }).length, 1);
+  // One payment this month stands for one installment only.
+  const last2 = { ...last, id: 'a2', content: '두번째 할부금', categoryId: 'x' };
+  assert.equal(steadyDue({ ...base, tx: [last, last2, lender] }).length, 1);
+  // A payment still to come in a fixed category is not added on top of that category's budget.
+  const tx = [last, other];
+  const mx = monthlyExpense(tx, 1);
+  const h = history(mx, 2026, 12, '2026-12');
+  const budgets = [{ categoryId: null, amount: 5000000 }];
+  const due = [{ categoryId: 'none', content: '테스트차 할부금', amount: 1490000, day: 23 }];
+  const p0 = pace({ mx, h, ...base, budgets, fixed: new Set(['none']), tx });
+  const p1 = pace({ mx, h, ...base, budgets, fixed: new Set(['none']), tx, due });
+  assert.equal(p1.total.forecast, p0.total.forecast);
+});
