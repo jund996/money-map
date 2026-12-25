@@ -1,10 +1,10 @@
 // Offline support: keep the app's own files in a versioned cache. Data lives in IndexedDB, not here.
-const VERSION = 'v0.18.0';
+const VERSION = 'v0.19.0';
 const CACHE = 'gagyebu-' + VERSION;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/ui.js', 'js/util.js', 'js/db.js', 'js/store.js', 'js/calc.js', 'js/parse.js', 'js/backup.js', 'js/legacy.js', 'js/coach.js',
-  'js/views/common.js', 'js/views/entry.js', 'js/views/ledger.js', 'js/views/stats.js', 'js/views/assets.js', 'js/views/more.js', 'js/views/coach.js', 'js/views/budget.js', 'js/views/real.js', 'js/views/lump.js', 'js/lump.js', 'js/views/trend.js', 'js/trend.js', 'js/groups.js', 'js/real.js', 'js/inbox.js', 'js/fx.js', 'js/networth.js', 'js/fixed.js', 'js/views/fixed.js', 'js/invest.js', 'js/alloc.js', 'js/report.js', 'js/divs.js', 'js/investcash.js', 'js/views/report.js', 'js/goals.js', 'js/cardplan.js', 'js/loans.js', 'js/views/plan.js', 'js/pension.js',
+  'js/views/common.js', 'js/views/entry.js', 'js/views/ledger.js', 'js/views/stats.js', 'js/views/assets.js', 'js/views/more.js', 'js/views/coach.js', 'js/views/budget.js', 'js/views/real.js', 'js/views/lump.js', 'js/lump.js', 'js/views/trend.js', 'js/trend.js', 'js/groups.js', 'js/real.js', 'js/inbox.js', 'js/fx.js', 'js/networth.js', 'js/fixed.js', 'js/views/fixed.js', 'js/invest.js', 'js/alloc.js', 'js/report.js', 'js/divs.js', 'js/investcash.js', 'js/views/report.js', 'js/rebalance.js', 'js/goals.js', 'js/cardplan.js', 'js/loans.js', 'js/views/plan.js', 'js/pension.js',
   'vendor/sql-wasm.js', 'vendor/sql-wasm.wasm',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];

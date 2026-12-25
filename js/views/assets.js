@@ -5,7 +5,8 @@ import { won, parseAmount, todayYmd } from '../util.js';
 import { assetTotals, effects, cardBill } from '../calc.js';
 import { netSeries } from '../networth.js';
 import { investSummary, countedIds, profitOf, OWNER } from '../invest.js';
-import { allocation, leanNote } from '../alloc.js';
+import { allocation, leanNote, KINDS } from '../alloc.js';
+import { rebalance, DEFAULT_BAND } from '../rebalance.js';
 import { divPlan } from '../divs.js';
 import { isCardGroup as cardGroup } from '../store.js';
 import { esc, sheet, toast, confirmBox } from '../ui.js';
@@ -451,6 +452,8 @@ function myAllocation(inv, withBank) {
   return allocation(holdings, bank);
 }
 const allocBank = () => state.settings.allocBank !== false;
+/** 목표 비중 in % per kind, with band (%p), or null when not set. */
+const allocTarget = () => { const t = state.settings.allocTarget; return t && KINDS.some((k) => Number(t[k.id]) > 0) ? t : null; };
 
 function allocBar(a) {
   return `<div class="al-bar">${a.kinds.filter((k) => k.amount > 0).map((k) => `<i class="al-${k.id}" style="width:${(k.share * 100).toFixed(2)}%"></i>`).join('')}</div>`;
@@ -461,7 +464,10 @@ function allocCard(inv) {
   const a = myAllocation(inv, allocBank());
   if (!a.total || !inv) return '';
   const lean = leanNote(a);
-  return `<div class="card asset-group" data-act="alloc"><div class="grp-head"><span>자산 배분 · 본인 <span class="h3-note">${allocBank() ? '예금 포함' : '투자만'}</span></span><span class="r">›</span></div>
+  const t = allocTarget();
+  const rb = t ? rebalance(a, t, t.band ?? DEFAULT_BAND) : null;
+  const tag = rb ? (rb.off ? ' <span class="tag warn">목표에서 벗어남</span>' : ' <span class="tag good">목표대로</span>') : '';
+  return `<div class="card asset-group" data-act="alloc"><div class="grp-head"><span>자산 배분 · 본인 <span class="h3-note">${allocBank() ? '예금 포함' : '투자만'}</span>${tag}</span><span class="r">›</span></div>
     <div style="padding:2px 12px 10px">${allocBar(a)}
     <div class="al-legend">${a.kinds.filter((k) => k.amount > 0).map((k) => `<span><b class="al-dot al-${k.id}"></b>${k.name} ${pct0(k.share)}</span>`).join('')}</div>
     ${lean ? `<div class="s" style="margin-top:6px">${esc(lean)}</div>` : ''}</div></div>`;
@@ -479,6 +485,8 @@ function allocSheet() {
           ${k.items.length > 8 ? `<div class="li"><div class="l"><div class="s">그 밖에 ${k.items.length - 8}개</div></div></div>` : ''}</div>`).join('')}
         <div class="form"><p class="note">본인 계좌만 셌고 딸 계좌는 뺐어요. 대출과 카드값은 넣지 않았어요.${allocBank() ? ' 이 앱의 자산 중 이름에 증권·연금·펀드 같은 말이 있는 건 투자 데이터와 겹칠 수 있어서 뺐어요.' : ''}
         섞인 상품은 이렇게 나눴어요: ${a.mixed.length ? a.mixed.map((m) => `${esc(m.name)}(${esc(m.note)})`).join(', ') : '없음'}. 채권혼합 ETF의 주식 부분은 이름에 미국·나스닥·S&P가 있으면 미국주식, TRF는 선진국 주식이라 기타 해외주식으로 셌어요. 미국 달러 단기채권은 채권이에요.</p></div>`;
+      body.insertAdjacentHTML('beforeend', rebalanceHtml(a));
+      wireRebalance(body, draw);
       body.querySelector('[data-k="bank"]').addEventListener('change', async (ev) => {
         await store.saveSettings({ allocBank: ev.target.checked });
         draw();
@@ -486,6 +494,40 @@ function allocSheet() {
     };
     draw();
   }, { full: true });
+}
+
+// ---- 리밸런싱 제안 ----
+const pctNum = (r) => `${(r * 100).toFixed(1).replace(/\.0$/, '')}%`;
+export function rebalanceHtml(a) {
+  const t = allocTarget();
+  const band = t?.band ?? DEFAULT_BAND;
+  const rb = t ? rebalance(a, t, band) : null;
+  const inputs = KINDS.map((k) => `<div class="field"><label>${k.name}</label><input inputmode="decimal" data-t="${k.id}" value="${t ? Number(t[k.id]) || 0 : ''}" placeholder="${pctNum(a.kinds.find((x) => x.id === k.id).share).replace('%', '')}"></div>`).join('');
+  let advice = '';
+  if (rb) {
+    const list = (xs) => xs.map((x) => `${x.name} ${won(x.amount)}원`).join(', ');
+    advice = `<div class="card"><h3>리밸런싱 제안 <span class="h3-note">${band}%p 넘게 벗어나면 알려요</span></h3>
+      ${rb.rows.filter((r) => r.target > 0 || r.amount > 0).map((r) => `<div class="li"><div class="l">${r.name}<div class="s">지금 ${pctNum(r.share)} · 목표 ${pctNum(r.target)}</div></div><div class="r num ${r.off ? (r.gap > 0 ? 'inc' : 'exp') : 'mut'}">${r.gap > 0 ? '+' : ''}${won(r.gap)}</div></div>`).join('')}
+      <div class="li"><div class="l"><div class="s">${rb.off
+        ? `옮겨서 맞추기 · 줄일 것: ${list(rb.sell) || '없음'} · 늘릴 것: ${list(rb.buy) || '없음'}.${rb.newMoney != null && rb.fill.length ? ` 팔지 않고 새 돈으로만 맞추려면 ${won(rb.newMoney)}원이 더 필요해요 · 넣을 곳: ${list(rb.fill)}.` : ''}`
+        : '모든 종류가 목표 범위 안에 있어요. 새로 넣는 돈은 목표보다 모자란 종류에 먼저 넣으면 돼요.'}</div></div></div></div>`;
+  }
+  return `${advice}<div class="card"><h3>목표 비중 <span class="h3-note">%로 넣으면 합계 100에 맞춰 셈해요</span></h3>
+    <div class="form"><div class="fields">${inputs}<div class="field"><label>허용 범위 %p</label><input inputmode="decimal" data-t="band" value="${band}"></div></div>
+    <button class="btn" data-tsave>목표 비중 저장</button>${t ? '<button class="btn ghost" data-tclear>목표 지우기</button>' : ''}
+    <p class="note">금액은 지금 평가액 기준이에요. 퇴직연금(DC·IRP)은 주식형 같은 상품을 적립금의 70%까지만 담을 수 있어서(금융위원회 퇴직연금감독규정), 주식 비중을 늘릴 때는 연금저축이나 일반 계좌 쪽으로 맞추는 게 편해요. 이 제안은 사고팔기를 대신 하지 않아요.</p></div></div>`;
+}
+function wireRebalance(body, draw) {
+  body.querySelector('[data-tsave]')?.addEventListener('click', async () => {
+    const t = {};
+    for (const k of KINDS) t[k.id] = Math.max(0, Number(body.querySelector(`[data-t="${k.id}"]`).value) || 0);
+    if (!KINDS.some((k) => t[k.id] > 0)) return toast('비중을 하나 이상 넣어 주세요');
+    t.band = Math.max(1, Number(body.querySelector('[data-t="band"]').value) || DEFAULT_BAND);
+    await store.saveSettings({ allocTarget: t });
+    toast('목표 비중을 저장했어요');
+    draw();
+  });
+  body.querySelector('[data-tclear]')?.addEventListener('click', async () => { await store.saveSettings({ allocTarget: null }); draw(); });
 }
 
 // ---- 배당 예상 ----
