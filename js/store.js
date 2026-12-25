@@ -218,6 +218,22 @@ async function syncSmsBalance(item) {
   }
 }
 
+/**
+ * Entries made by the app itself (loan splits and the like): saved and removed in one go, with one redraw.
+ * Each saved entry keeps its id when it has one.
+ */
+export async function applyAuto(save = [], remove = []) {
+  if (!save.length && !remove.length) return;
+  const now = Date.now();
+  const items = save.map((e) => ({ ...e, id: e.id || uid(), updatedAt: now, createdAt: e.createdAt || now, ts: e.ts || new Date(`${e.date}T${e.time || '12:00'}:00+09:00`).getTime() }));
+  if (items.length) await db.putMany('tx', items);
+  if (remove.length) await db.del('tx', remove);
+  const gone = new Set(remove);
+  state.tx = state.tx.filter((e) => !gone.has(e.id));
+  for (const it of items) upsert(state.tx, it);
+  changed();
+}
+
 export async function saveItem(store, item) {
   const it = { ...item, id: item.id || uid() };
   await db.put(store, it);

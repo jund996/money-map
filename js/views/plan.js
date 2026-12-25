@@ -1,9 +1,11 @@
 // Planning cards on the 자산 tab: 연금 세액공제 한도, and (added over time) 부채 상환, 카드 결제 예정, 목표 저축, 증여 한도.
 import * as store from '../store.js';
-import { state } from '../store.js';
-import { won, todayYmd } from '../util.js';
-import { esc, sheet } from '../ui.js';
+import { state, derived, assetName, catName } from '../store.js';
+import { won, todayYmd, parseAmount, uid } from '../util.js';
+import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { pensionStatus, SAVING_MAX, TOTAL_MAX } from '../pension.js';
+import { findRegular, START_WORDS, LOAN_WORDS } from '../fixed.js';
+import { loanRows, payoff, METHODS } from '../loans.js';
 
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 /** 6,000,000 -> "600만", 1,485,000 -> "148.5만" */
@@ -60,5 +62,131 @@ export function pensionSheet() {
       }));
     };
     draw();
+  }, { full: true });
+}
+
+// ---- 부채 상환 ----
+const loans = () => state.settings.loans || [];
+const LOANISH = /대출|이자|할부|캐피탈|상환|리스|오토론|론$/;
+
+/** Regular payments that could pay a loan: loan-like names first, then other fixed costs. */
+function loanCandidates() {
+  const r = findRegular(state.tx, { today: todayYmd(), catName, assetName });
+  const all = [...r.items, ...r.hidden].filter((x) => x.cadence === 'month' && x.kind === 'fixed');
+  const score = (x) => (x.loan || START_WORDS.test(x.name) || LOANISH.test(`${x.name} ${catName(x.categoryId)}`) ? 0 : 1);
+  const seen = new Set();
+  return all.sort((a, b) => score(a) - score(b) || b.monthly - a.monthly).filter((x) => !seen.has(x.group) && seen.add(x.group));
+}
+
+function loanState(loan) {
+  const { rows, balance } = loanRows(loan, state.tx);
+  const last = rows[rows.length - 1] || null;
+  const pay = last ? last.e.amount : Number(loan.monthly) || 0;
+  return { rows, balance, last, po: payoff(loan, balance, pay, todayYmd()) };
+}
+
+const ym = (s) => (s ? `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월` : '');
+
+export function loanCard() {
+  const list = loans();
+  if (!list.length) {
+    const c = loanCandidates().filter((x) => x.loan || START_WORDS.test(x.name) || LOANISH.test(`${x.name} ${catName(x.categoryId)}`));
+    if (!c.length) return '';
+    return `<div class="card asset-group" data-act="loans"><div class="li"><div class="l">대출·할부 남은 원금을 저절로 줄여 볼까요?<div class="s">${esc(c.slice(0, 2).map((x) => x.name).join(', '))} 같은 상환이 보여요. 남은 원금과 금리를 한 번 넣으면 낼 때마다 원금이 줄어요.</div></div><div class="r">›</div></div></div>`;
+  }
+  return `<div class="card asset-group" data-act="loans"><div class="grp-head"><span>부채 상환</span><span class="num exp">${won(-list.reduce((s, l) => s + loanState(l).balance, 0))}</span></div>
+    ${list.map((l) => {
+      const st = loanState(l);
+      const sub = [st.last ? `${md(st.last.e.date)} 원금 ${won(st.last.principal)} · 이자 ${won(st.last.interest)}` : '아직 상환 기록 없음', st.po.end ? `${ym(st.po.end)} 완납 예상` : ''].filter(Boolean).join(' · ');
+      return `<div class="li"><div class="l">${esc(l.name)}<div class="s">${esc(sub)}</div></div><div class="r num">${won(st.balance)}</div></div>`;
+    }).join('')}</div>`;
+}
+
+export function loansSheet() {
+  sheet('부채 상환', (body) => {
+    const draw = () => {
+      const list = loans();
+      body.innerHTML = `${list.map((l) => {
+        const st = loanState(l);
+        const paid = st.rows.reduce((s, r) => s + r.principal, 0), interest = st.rows.reduce((s, r) => s + r.interest, 0);
+        return `<div class="card"><div class="grp-head"><span>${esc(l.name)}</span><span class="num">${won(st.balance)}원 남음</span></div>
+          ${pbar(Math.max(0, (Number(l.start?.balance) || 0) - st.balance), Number(l.start?.balance) || 1)}
+          <div class="li"><div class="l"><div class="s">${esc(METHODS[l.method] || '')} · 연 ${Number(l.rate) || 0}% · ${md(l.start.date)} 원금 ${won(l.start.balance)}원에서 시작${st.po.end ? ` · ${ym(st.po.end)} 완납 예상` : ''}</div></div></div>
+          <div class="li"><div class="l"><div class="s">그 뒤 ${st.rows.length}번 상환 · 원금 ${won(paid)}원 · 이자 ${won(interest)}원</div></div></div>
+          ${st.rows.slice(-6).reverse().map((r) => `<div class="li"><div class="l">${md(r.e.date)} ${esc(r.e.content || '')}<div class="s">원금 ${won(r.principal)} · 이자 ${won(r.interest)}</div></div><div class="r num">${won(r.e.amount)}</div></div>`).join('')}
+          <div class="li"><button class="mini-btn" data-edit="${esc(l.id)}">고치기</button><button class="mini-btn" data-del="${esc(l.id)}">연결 끊기</button></div></div>`;
+      }).join('')}
+        <div class="form"><button class="btn" data-add>대출·할부 연결하기</button>
+        <p class="note">연결한 고정지출이 나갈 때마다 남은 원금 × 금리 ÷ 12를 이자로, 나머지를 원금으로 나눠요. 원금만큼 대출 자산의 부채가 저절로 줄어요("원금 상환" 잔액 수정). 은행이 이자를 날짜 수로 계산하면 몇백 원쯤 다를 수 있어요. 만기 일시 상환은 이자만 내니 원금이 그대로예요.</p></div>`;
+      body.querySelector('[data-add]').onclick = () => loanEdit(null);
+      body.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => loanEdit(loans().find((l) => l.id === b.dataset.edit)));
+      body.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+        const l = loans().find((x) => x.id === b.dataset.del);
+        if (!l || !(await confirmBox(`${l.name} 연결을 끊을까요? 지금까지 만든 "원금 상환" 기록은 지우고, 대출 자산과 시작 잔액은 남겨요.`, '끊기', true))) return;
+        await store.saveSettings({ loans: loans().filter((x) => x.id !== l.id) });
+        draw();
+      });
+    };
+    const off = store.onChange(draw);
+    draw();
+    const obs = new MutationObserver(() => { if (!body.isConnected) { off(); obs.disconnect(); } });
+    obs.observe(document.body, { childList: true });
+  }, { full: true });
+}
+
+function loanEdit(old) {
+  const cands = loanCandidates();
+  const debts = state.assets.filter((a) => a.status !== 'archived' && ((derived().balances.get(a.id) || 0) < 0 || LOAN_WORDS.test(a.name) || /할부|캐피탈/.test(a.name)));
+  sheet(old ? '대출·할부 고치기' : '대출·할부 연결하기', (body, close) => {
+    const x = old || {};
+    body.innerHTML = `<div class="form"><div class="fields">
+        <div class="field"><label>상환 내역</label><select data-f="match">${cands.map((c) => `<option value="${esc(c.group)}" data-name="${esc(c.name)}" data-last="${esc(c.last)}" data-amt="${c.amount}" ${c.group === x.match ? 'selected' : ''}>${esc(c.name)} · 매달 ${won(c.amount)}원 · 마지막 ${md(c.last)}</option>`).join('')}${x.match && !cands.some((c) => c.group === x.match) ? `<option value="${esc(x.match)}" selected>지금 연결된 내역</option>` : ''}</select></div>
+        <div class="field"><label>이름</label><input data-f="name" value="${esc(x.name || '')}" placeholder="예: 자동차 할부"></div>
+        <div class="field"><label>남은 원금</label><input class="num" inputmode="numeric" data-f="balance" value="${x.start?.balance ?? ''}" placeholder="예: 25,000,000"></div>
+        <div class="field"><label>기준일</label><input type="date" data-f="date" value="${esc(x.start?.date || '')}"></div>
+        <div class="field"><label>연 금리 %</label><input inputmode="decimal" data-f="rate" value="${x.rate ?? ''}" placeholder="예: 5.9 (무이자는 0)"></div>
+        <div class="field"><label>상환 방식</label><select data-f="method">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${k === (x.method || 'equal') ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>만기</label><input type="month" data-f="end" value="${esc(x.endDate || '')}"></div>
+        <div class="field"><label>부채 자산</label><select data-f="asset"><option value="">새로 만들기</option>${debts.map((a) => `<option value="${esc(a.id)}" ${a.id === x.assetId ? 'selected' : ''}>${esc(a.name)} (${won(derived().balances.get(a.id) || 0)})</option>`).join('')}</select></div>
+      </div>
+      <p class="note">남은 원금은 기준일에 남아 있던 원금이에요(은행 앱이나 상환 스케줄표의 "대출 잔액"). 기준일 다음 날부터 나간 상환을 원금과 이자로 나눠요. 비워 두면 마지막 상환일로 잡아요.</p>
+      <button class="btn" data-save>저장</button></div>`;
+    const sel = body.querySelector('[data-f="match"]');
+    const fill = () => {
+      const o = sel.selectedOptions[0];
+      const n = body.querySelector('[data-f="name"]'), d = body.querySelector('[data-f="date"]');
+      if (!old && o?.dataset.name) n.value = o.dataset.name.replace(/\s*상환$/, '');
+      if (!old && o?.dataset.last) d.value = o.dataset.last;
+    };
+    if (!old) fill();
+    sel.addEventListener('change', fill);
+    body.querySelector('[data-save]').onclick = async () => {
+      const v = (k) => body.querySelector(`[data-f="${k}"]`).value.trim();
+      const balance = parseAmount(v('balance')), rate = Number(v('rate'));
+      if (!v('match')) return toast('상환 내역을 골라 주세요');
+      if (!v('name')) return toast('이름을 넣어 주세요');
+      if (!(balance > 0)) return toast('남은 원금을 넣어 주세요');
+      if (!Number.isFinite(rate) || v('rate') === '') return toast('금리를 넣어 주세요 (무이자는 0)');
+      const date = v('date') || todayYmd();
+      let assetId = v('asset');
+      if (!assetId) {
+        let g = state.groups.find((gr) => /대출|부채/.test(gr.name));
+        if (!g) g = await store.saveItem('groups', { name: '대출', order: state.groups.length + 1 });
+        assetId = (await store.saveItem('assets', { name: v('name'), groupId: g.id, status: 'active', order: state.assets.filter((a) => a.groupId === g.id).length + 1 })).id;
+      }
+      const id = old?.id || uid();
+      // The loan account's balance on the starting day becomes −남은 원금 (one 잔액 수정, replaced when the loan is edited).
+      const before = state.tx.filter((e) => !(e.auto === 'loan-open' && e.loanId === id) && e.date <= date)
+        .reduce((s, e) => s + (e.type === 'transfer' ? (e.toAssetId === assetId ? e.amount : 0) - (e.assetId === assetId ? e.amount : 0) : e.assetId === assetId ? (e.type === 'expense' ? -e.amount : e.amount) : 0), 0);
+      const openOld = state.tx.find((e) => e.auto === 'loan-open' && e.loanId === id);
+      const diff = Math.round(-balance - before);
+      const save = [], remove = [];
+      if (diff) save.push({ ...(openOld || {}), type: 'adjust', amount: diff, assetId, date, time: '00:00', content: `${v('name')} 원금 (시작)`, memo: `${date} 남은 원금 ${won(balance)}원`, auto: 'loan-open', loanId: id });
+      else if (openOld) remove.push(openOld.id);
+      await store.applyAuto(save, remove);
+      const loan = { id, name: v('name'), match: v('match'), assetId, method: v('method'), rate, start: { date, balance }, endDate: v('end') || undefined };
+      await store.saveSettings({ loans: [...loans().filter((l) => l.id !== id), loan] });
+      close(); toast('연결했어요. 상환이 나갈 때마다 원금이 줄어요');
+    };
   }, { full: true });
 }

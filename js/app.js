@@ -13,6 +13,7 @@ import * as ledger from './views/ledger.js';
 import { inboxConf, fetchInbox, closeIssues } from './inbox.js';
 import { investCached, fetchInvest } from './invest.js';
 import { planInvestCash } from './investcash.js';
+import { planLoans } from './loans.js';
 import * as stats from './views/stats.js';
 import * as budget from './views/budget.js';
 import * as assets from './views/assets.js';
@@ -104,6 +105,7 @@ async function start() {
     render(); window.scrollTo(0, 0);
   };
   store.onChange(() => render());
+  store.onChange(scheduleLoans);
   try {
     await store.load();
   } catch (e) {
@@ -187,6 +189,21 @@ async function syncInvestCash() {
   if (save.length) toast(save.some((e) => String(e.ref).startsWith('fix:')) ? '투자 계좌와 같은 통장의 잔액을 실제 현금에 맞췄어요' : '주식 체결만큼 통장 잔액을 바꿨어요', 3000);
   return save.length > 0;
 }
+// 부채 상환: after any change, each loan payment gets its 원금 split (loans.js). A run that changes nothing stops the loop.
+let loanTimer = 0, loanBusy = false;
+function scheduleLoans() {
+  if (!(state.settings.loans || []).length && !state.tx.some((e) => e.auto === 'loan')) return;
+  clearTimeout(loanTimer);
+  loanTimer = setTimeout(async () => {
+    if (loanBusy) return;
+    loanBusy = true;
+    try {
+      const { save, remove } = planLoans(state.tx, state.settings.loans || []);
+      if (save.length || remove.length) await store.applyAuto(save, remove);
+    } finally { loanBusy = false; }
+  }, 300);
+}
+
 window.addEventListener('online', () => checkInbox());
 window.addEventListener('focus', () => checkInbox());
 window.addEventListener('pageshow', () => checkInbox());
