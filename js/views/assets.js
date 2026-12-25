@@ -12,7 +12,7 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { inboxConf, sendPick } from '../inbox.js';
 import { rowHtml } from './common.js';
 import { openEntry } from './entry.js';
-import { pensionCard, pensionSheet, loanCard, loansSheet } from './plan.js';
+import { pensionCard, pensionSheet, loanCard, loansSheet, cardPlanCard, cardPlanSheet } from './plan.js';
 
 export function render(ui) {
   const { balances, groupById } = derived();
@@ -48,6 +48,7 @@ export function render(ui) {
       <div><div class="k">부채</div><div class="v exp">${won(t.liabilities)}</div></div>
       <div><div class="k">합계</div><div class="v">${won(t.net)}</div></div>
     </div>
+    ${cardPlanCard()}
     ${netCard()}
     ${investCard(inv)}
     ${pensionCard()}
@@ -416,6 +417,7 @@ const actions = {
   netDetail: () => netDetail(),
   pension: () => pensionSheet(),
   loans: () => loansSheet(),
+  cardPlan: () => cardPlanSheet(),
   invest: (t) => investSheet(t.dataset.id),
   pendingTrades: () => pendingSheet(),
   alloc: () => allocSheet(),

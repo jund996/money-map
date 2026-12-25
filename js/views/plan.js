@@ -6,6 +6,8 @@ import { esc, sheet, toast, confirmBox } from '../ui.js';
 import { pensionStatus, SAVING_MAX, TOTAL_MAX } from '../pension.js';
 import { findRegular, START_WORDS, LOAN_WORDS } from '../fixed.js';
 import { loanRows, payoff, METHODS } from '../loans.js';
+import { cardPlan } from '../cardplan.js';
+import { isCardAsset } from '../store.js';
 
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 /** 6,000,000 -> "600만", 1,485,000 -> "148.5만" */
@@ -188,5 +190,39 @@ function loanEdit(old) {
       await store.saveSettings({ loans: [...loans().filter((l) => l.id !== id), loan] });
       close(); toast('연결했어요. 상환이 나갈 때마다 원금이 줄어요');
     };
+  }, { full: true });
+}
+
+// ---- 카드 결제 예정 ----
+function plan() {
+  const cards = state.assets.filter((a) => a.status !== 'archived' && a.status !== 'hidden' && isCardAsset(a));
+  const withDay = cards.filter((a) => a.card?.payDay);
+  const tx = store.shownTx();
+  return { p: cardPlan(withDay, tx, todayYmd(), derived().balances, assetName, cards.filter((a) => !a.card?.payDay)), any: cards.length };
+}
+
+export function cardPlanCard() {
+  const { p } = plan();
+  if (!p.rows.length || !(p.total || p.open)) return '';
+  const today = todayYmd();
+  const due = p.rows.filter((r) => r.due > 0);
+  const short = p.banks.filter((b) => b.short > 0);
+  const nextOpen = p.rows.filter((r) => r.open > 0).map((r) => r.openDate).sort()[0];
+  return `<div class="card asset-group" data-act="cardPlan"><div class="grp-head"><span>카드 결제 예정</span><span class="num">${won(p.total)}</span></div>
+    ${due.slice(0, 3).map((r) => `<div class="li"><div class="l">${md(r.dueDate)} ${esc(r.name)}${r.dueDate < today ? ' <span class="tag warn">결제 기록 없음</span>' : ''}</div><div class="r num">${won(r.due)}</div></div>`).join('')}
+    ${due.length > 3 ? `<div class="li"><div class="l"><div class="s">그 밖에 ${due.length - 3}장</div></div></div>` : ''}
+    <div class="li"><div class="l"><div class="s">${p.open ? `지금 쓰는 중 ${won(p.open)}원 · ${md(nextOpen)} 결제` : '이번 주기엔 아직 쓴 돈이 없어요'}${short.length ? ` · <span class="exp">${esc(short.map((b) => `${b.name} ${man(b.short)}원 모자람`).join(', '))}</span>` : ''}</div></div><div class="r">›</div></div></div>`;
+}
+
+export function cardPlanSheet() {
+  sheet('카드 결제 예정', (body) => {
+    const { p } = plan();
+    const today = todayYmd();
+    body.innerHTML = `<div class="sumstrip num">
+        <div><div class="k">결제 예정</div><div class="v">${won(p.total)}</div></div>
+        <div><div class="k">지금 쓰는 중</div><div class="v">${won(p.open)}</div></div></div>
+      ${p.banks.length ? `<div class="card"><h3>출금 통장</h3>${p.banks.map((b) => `<div class="li"><div class="l">${esc(b.name)}<div class="s">잔액 ${won(b.balance)}원 · 빠져나갈 돈 ${won(b.need)}원</div></div><div class="r num ${b.short ? 'exp' : 'inc'}">${b.short ? `${won(b.short)} 모자람` : '충분'}</div></div>`).join('')}</div>` : ''}
+      <div class="card">${p.rows.map((r) => `<div class="li"><div class="l">${esc(r.name)}<div class="s">${r.due > 0 ? `${md(r.dueDate)} ${won(r.due)}원${r.dueDate < today ? ' (결제일 지남, 결제 기록 없음)' : ''} · ` : ''}이번 주기 ${won(r.open)}원 → ${md(r.openDate)} 결제${r.bankId ? ` · ${esc(assetName(r.bankId))}에서` : ' · 출금 통장 없음'}</div></div><div class="r num">${won(r.due)}</div></div>`).join('')}</div>
+      <div class="form"><p class="note">결제 예정은 지난 정산일까지 쓰고 아직 갚지 않은 금액이에요. 지금 쓰는 중인 금액은 다음 결제일에 나가요. 할부는 이 앱에 들어온 금액 그대로 세요(카드사가 나눠 청구하는 할부 회차는 따로 알 수 없어요). 출금 통장은 자산 정보에서 카드마다 고를 수 있어요.${p.noDay ? ` 결제일이 없는 카드 ${p.noDay}장은 빠졌어요.` : ''}</p></div>`;
   }, { full: true });
 }
